@@ -35,28 +35,28 @@ func TestWindowsMSIProducer(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			packaging := filepath.Join(dir, "packaging", "windows")
-			if err := os.MkdirAll(packaging, 0755); err != nil {
+			if err := os.MkdirAll(packaging, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(packaging, "build-msi.ps1"), []byte("exit "+tc.exitCode+"\n"), 0600); err != nil {
+			if err := os.WriteFile(filepath.Join(packaging, "build-msi.ps1"), []byte("exit "+tc.exitCode+"\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			exe := filepath.Join(dir, "adder.exe")
 			tray := filepath.Join(dir, "adder-tray.exe")
-			if err := os.WriteFile(exe, []byte("payload"), 0600); err != nil {
+			if err := os.WriteFile(exe, []byte("payload"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			if !tc.missing {
-				if err := os.WriteFile(tray, []byte("payload"), 0600); err != nil {
+				if err := os.WriteFile(tray, []byte("payload"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}
 			envFile := filepath.Join(dir, "env")
-			if err := os.WriteFile(envFile, nil, 0600); err != nil {
+			if err := os.WriteFile(envFile, nil, 0o600); err != nil {
 				t.Fatal(err)
 			}
 			scriptPath := filepath.Join(dir, "step.ps1")
-			if err := os.WriteFile(scriptPath, []byte("$ErrorActionPreference = 'Stop'\n"+script), 0600); err != nil {
+			if err := os.WriteFile(scriptPath, []byte("$ErrorActionPreference = 'Stop'\n"+script), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			cmd := exec.CommandContext(t.Context(), "pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-File", scriptPath)
