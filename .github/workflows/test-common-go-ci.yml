@@ -14,6 +14,33 @@ jobs:
     with:
       module-directories: '["tests/fixtures/go-ci","tests/fixtures/go-ci/nested"]'
       go-arches: '["386"]'
+      test-tags: fixture_generated
+      nilaway-include-pkgs: example.com/
+      build-packages: ./cmd/check
+      cross-build-targets: '[{"os":"linux","arch":"amd64"},{"os":"linux","arch":"386"}]'
+      extra-test-packages: ./...
+      extra-test-flags: -run TestGeneratedInput
       test-env: GO_CI_FIXTURE=enabled
-      services: '{"http":{"image":"nginx:1.28-alpine@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236","ports":["18080:80"]}}'
-      pre-test-command: curl --fail --retry 5 --retry-connrefused http://127.0.0.1:18080/ > "$RUNNER_TEMP/go-ci-preparation.html"
+      services: &fixture-services '{"http":{"image":"nginx:1.28-alpine@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236","ports":["18080:80"]}}'
+      pre-test-command: &fixture-preparation |
+        curl --fail --retry 5 --retry-connrefused http://127.0.0.1:18080/ > "$RUNNER_TEMP/go-ci-preparation.html"
+        for module in tests/fixtures/go-ci tests/fixtures/go-ci/nested; do
+          package=fixture
+          if [[ "$module" == */nested ]]; then package=nested; fi
+          printf 'package %s\n\nimport "github.com/google/uuid"\n\nfunc GeneratedID() string { return uuid.Nil.String() }\n' "$package" > "$module/generated.go"
+        done
+
+  native-cgo:
+    uses: ./.github/workflows/reuseable-go-ci.yml
+    with:
+      module-directories: '["tests/fixtures/go-ci"]'
+      go-versions: '["1.26.x"]'
+      go-versions-reason: Native CGO fixture covers one toolchain; the matrix fixture covers both.
+      race-go-version: 1.26.x
+      golangci-cgo-enabled: true
+      nilaway-cgo-enabled: true
+      test-tags: fixture_generated
+      nilaway-include-pkgs: example.com/
+      test-env: GO_CI_FIXTURE=enabled
+      services: *fixture-services
+      pre-test-command: *fixture-preparation

@@ -1,0 +1,27 @@
+name: Check Go formatting
+description: Reject repository formatter differences and enforce gofumpt without editing source files.
+inputs:
+  working-directory:
+    description: Go module directory relative to the repository root.
+    default: '.'
+runs:
+  using: composite
+  steps:
+    - name: Check formatting
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: |
+          check_format() {
+            if _diff="$(golangci-lint fmt "$@" --diff 2>&1)"; then
+              _format_status=0
+            else
+              _format_status=$?
+            fi
+            if [ "$_format_status" -ne 0 ] || [ -n "$_diff" ]; then
+              echo "Code is not formatted"
+              printf '%s\n' "$_diff"
+              exit 1
+            fi
+          }
+          check_format
+          check_format --enable=gofumpt

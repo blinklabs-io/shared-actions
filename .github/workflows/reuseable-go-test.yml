@@ -8,6 +8,21 @@ on:
         required: false
         type: string
         default: '["1.26.x","1.27.x"]'
+      test-matrix:
+        description: Optional complete JSON test matrix; used to omit the completed baseline combination.
+        required: false
+        type: string
+        default: ''
+      run-govulncheck:
+        description: Check known Go vulnerabilities after tests and other enabled checks.
+        required: false
+        type: boolean
+        default: false
+      govulncheck-version:
+        description: Version of the Go vulnerability scanner.
+        required: false
+        type: string
+        default: v1.7.0
       go-arches:
         description: JSON array of Go architectures to test against (e.g. '["amd64","386"]').
         required: false
@@ -287,10 +302,7 @@ jobs:
     name: go-test
     strategy:
       max-parallel: ${{ fromJSON(inputs.max-parallel) }}
-      matrix:
-        go-version: ${{ fromJson(inputs.go-versions) }}
-        go-arch: ${{ fromJson(inputs.go-arches) }}
-        platform: ${{ fromJson(inputs.platforms) }}
+      matrix: ${{ fromJSON(inputs.test-matrix || format('{{"go-version":{0},"go-arch":{1},"platform":{2}}}', inputs.go-versions, inputs.go-arches, inputs.platforms)) }}
     runs-on: ${{ matrix.platform }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     services: ${{ fromJson(inputs.services) }}
@@ -325,7 +337,7 @@ jobs:
         with:
           setup_only: true
       - name: Check go.mod is tidy
-        if: inputs.check-mod-tidy
+        if: inputs.check-mod-tidy && !inputs.prepare-before-build
         shell: bash
         run: |
           go mod tidy
@@ -358,6 +370,10 @@ jobs:
           if [ "$RUNNER_OS" = Linux ] && [ -n "$PRE_TEST_COMMAND" ]; then
             bash -c "$PRE_TEST_COMMAND"
           fi
+      - name: Check prepared module tidiness
+        if: inputs.check-mod-tidy && inputs.prepare-before-build
+        shell: bash
+        run: go mod tidy -diff
       - name: go-build
         if: inputs.run-build
         shell: bash
@@ -568,6 +584,7 @@ jobs:
         with:
           version: ${{ inputs.golangci-version }}
           working-directory: ${{ inputs.working-directory }}
+          args: ${{ inputs.test-tags != '' && format('--build-tags="{0}"', inputs.test-tags) || '' }}
       - name: golangci-lint (additional checks)
         if: ${{ !cancelled() && (steps.prepare-build.outcome == 'success' || steps.prepare-test.outcome == 'success') && inputs.run-golangci-lint && inputs.golangci-extra-args != '' && (inputs.golangci-go-version == '' || matrix.go-version == inputs.golangci-go-version) && (inputs.golangci-platform == '' || matrix.platform == inputs.golangci-platform) }}
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0 https://github.com/golangci/golangci-lint-action/releases/tag/v9.3.0
@@ -577,7 +594,7 @@ jobs:
         with:
           version: ${{ inputs.golangci-version }}
           working-directory: ${{ inputs.working-directory }}
-          args: ${{ inputs.golangci-extra-args }}
+          args: ${{ inputs.test-tags != '' && format('--build-tags="{0}" {1}', inputs.test-tags, inputs.golangci-extra-args) || inputs.golangci-extra-args }}
       - name: golangci-lint (additional modules)
         if: ${{ !cancelled() && (steps.prepare-build.outcome == 'success' || steps.prepare-test.outcome == 'success') && inputs.run-golangci-lint && inputs.golangci-additional-working-directories != '' && (inputs.golangci-go-version == '' || matrix.go-version == inputs.golangci-go-version) && (inputs.golangci-platform == '' || matrix.platform == inputs.golangci-platform) }}
         shell: bash
@@ -592,22 +609,9 @@ jobs:
           done <<< "$MODULE_DIRECTORIES"
       - name: Check formatting
         if: ${{ !cancelled() && (steps.prepare-build.outcome == 'success' || steps.prepare-test.outcome == 'success') && inputs.run-golangci-lint && inputs.check-format && (inputs.golangci-go-version == '' || matrix.go-version == inputs.golangci-go-version) && (inputs.golangci-platform == '' || matrix.platform == inputs.golangci-platform) }}
-        shell: bash
-        run: |
-          check_format() {
-            if _diff="$(golangci-lint fmt "$@" --diff 2>&1)"; then
-              _format_status=0
-            else
-              _format_status=$?
-            fi
-            if [ "$_format_status" -ne 0 ] || [ -n "$_diff" ]; then
-              echo "Code is not formatted"
-              printf '%s\n' "$_diff"
-              exit 1
-            fi
-          }
-          check_format
-          check_format --enable=gofumpt
+        uses: $/go-format
+        with:
+          working-directory: ${{ inputs.working-directory }}
       - name: Run NilAway
         if: ${{ !cancelled() && (steps.prepare-build.outcome == 'success' || steps.prepare-test.outcome == 'success') && inputs.run-nilaway && (inputs.nilaway-go-version == '' || matrix.go-version == inputs.nilaway-go-version) && (inputs.nilaway-platform == '' || matrix.platform == inputs.nilaway-platform) }}
         uses: $/go-nilaway
@@ -618,8 +622,17 @@ jobs:
           working-directory: ${{ inputs.working-directory }}
           additional-working-directories: ${{ inputs.nilaway-additional-working-directories }}
           include-pkgs: ${{ inputs.nilaway-include-pkgs }}
+          tags: ${{ inputs.test-tags }}
           exclude-pkgs: ${{ inputs.nilaway-exclude-pkgs }}
           exclude-file-docstrings: ${{ inputs.nilaway-exclude-file-docstrings }}
+      - name: Check known Go vulnerabilities
+        if: ${{ !cancelled() && (steps.prepare-build.outcome == 'success' || steps.prepare-test.outcome == 'success') && inputs.run-govulncheck }}
+        uses: $/go-vulncheck
+        with:
+          version: ${{ inputs.govulncheck-version }}
+          working-directory: ${{ inputs.working-directory }}
+          architecture: ${{ matrix.go-arch }}
+          tags: ${{ inputs.test-tags }}
       - name: Check forbidden Go imports
         if: inputs.forbidden-go-imports != ''
         shell: bash

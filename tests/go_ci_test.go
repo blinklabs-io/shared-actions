@@ -1,9 +1,11 @@
 package workflows
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -20,11 +22,13 @@ type commonGoWorkflow struct {
 		} `yaml:"workflow_call"`
 	} `yaml:"on"`
 	Jobs map[string]struct {
-		RunsOn      string `yaml:"runs-on"`
-		Uses, Needs string
-		With        map[string]any
-		Strategy    struct{ Matrix map[string]string }
-		Steps       []struct {
+		RunsOn   string `yaml:"runs-on"`
+		Uses     string
+		Needs    any
+		If       string
+		With     map[string]any
+		Strategy struct{ Matrix map[string]string }
+		Steps    []struct {
 			Name, Run string
 			Env       map[string]string
 		}
@@ -44,37 +48,61 @@ func commonGoCI(t *testing.T) commonGoWorkflow {
 	return w
 }
 
-func TestCommonGoCINativeComposition(t *testing.T) {
+func TestCommonGoCIStages(t *testing.T) {
 	w := commonGoCI(t)
-	if w.Jobs["validate"].RunsOn != "ubuntu-26.04" {
-		t.Fatal("validation must use a versioned Ubuntu runner")
+	want := map[string][]string{
+		"preflight": {"validate"}, "baseline": {"validate", "preflight"}, "tests": {"validate", "baseline"},
+		"analysis": {"baseline"}, "race": {"baseline"}, "integration": {"baseline"}, "build": {"baseline"},
 	}
-	for _, name := range []string{"tests", "quality", "race"} {
-		job := w.Jobs[name]
-		if job.Needs != "validate" || job.Uses != "./.github/workflows/reuseable-go-test.yml" {
-			t.Errorf("%s must independently call the same-commit Go implementation", name)
+	for name, expected := range want {
+		raw := w.Jobs[name].Needs
+		got := []string{}
+		switch v := raw.(type) {
+		case string:
+			got = append(got, v)
+		case []any:
+			for _, n := range v {
+				got = append(got, n.(string))
+			}
 		}
-		if job.Strategy.Matrix["module"] != "${{ fromJSON(inputs.module-directories) }}" {
-			t.Errorf("%s lost the common module inventory", name)
+		if !slices.Equal(got, expected) {
+			t.Errorf("%s dependencies = %v, want %v", name, got, expected)
+		}
+		if w.Jobs[name].Strategy.Matrix["module"] != "${{ fromJSON(inputs.module-directories) }}" {
+			t.Errorf("%s lost module coverage", name)
+		}
+		if name == "preflight" {
+			continue
+		}
+		job := w.Jobs[name]
+		if job.Uses != "./.github/workflows/reuseable-go-test.yml" {
+			t.Errorf("%s must use the same-commit Go implementation", name)
 		}
 		if job.With["services"] != "${{ inputs.services }}" || job.With["pre-test-command"] != "${{ inputs.pre-test-command }}" {
-			t.Errorf("%s dropped services required by module preparation", name)
+			t.Errorf("%s dropped service-backed preparation", name)
+		}
+		if name != "build" && job.With["run-build"] != false {
+			t.Errorf("%s performs an unnecessary standalone build", name)
 		}
 	}
-	quality := w.Jobs["quality"].With
-	if quality["go-arches"] != "${{ inputs.go-arches }}" {
-		t.Error("quality checks lost target-architecture coverage")
+	if w.Jobs["baseline"].With["run-tests"] != true || w.Jobs["tests"].With["test-matrix"] != "${{ needs.validate.outputs.test-matrix }}" {
+		t.Error("baseline or remaining matrix lost test coverage")
 	}
-	for _, check := range []string{"run-golangci-lint", "check-format", "run-nilaway", "run-vet"} {
-		if quality[check] != true {
-			t.Errorf("quality baseline lost %s", check)
+	if w.Jobs["analysis"].With["run-tests"] != false || w.Jobs["race"].With["run-race-test"] != true {
+		t.Error("deep analysis and race must not repeat normal tests")
+	}
+	for _, key := range []string{"verify-modules", "run-vet", "run-golangci-lint", "check-format", "check-mod-tidy", "run-nilaway", "run-govulncheck", "race-enabled"} {
+		if w.On.Call.Inputs[key].Default != true {
+			t.Errorf("quality default %s must be true", key)
 		}
 	}
-	if quality["run-tests"] != false || w.Jobs["tests"].With["run-nilaway"] != false || w.Jobs["race"].With["run-race-test"] != true {
-		t.Error("test, quality and race stages lost their distinct operations")
+	for _, key := range []string{"golangci-cgo-enabled", "nilaway-cgo-enabled"} {
+		if w.On.Call.Inputs[key].Type != "boolean" {
+			t.Errorf("%s must accept a typed boolean from callers", key)
+		}
 	}
-	if w.On.Call.Inputs["module-directories"].Type != "string" || w.On.Call.Inputs["race-enabled"].Type != "boolean" {
-		t.Error("caller controls must use workflow input types")
+	if w.On.Call.Inputs["run-build"].Default != false {
+		t.Error("explicit binary builds must be opt-in")
 	}
 }
 
@@ -86,7 +114,7 @@ func TestCommonGoMatrixValidation(t *testing.T) {
 	defaults := map[string]string{
 		"MODULES": `[".","openapi"]`, "VERSIONS": `["1.26.x","1.27.x"]`, "PLATFORMS": `["ubuntu-26.04","windows-latest"]`, "ARCHES": `[""]`,
 		"ANALYSIS_PLATFORM": "ubuntu-26.04", "RACE_PLATFORM": "ubuntu-26.04", "ANALYSIS_VERSION": "1.26.x", "RACE_VERSION": "1.27.x",
-		"MATRIX_REASON": "", "RACE_ENABLED": "true", "RACE_REASON": "", "PREPARATION_DIRECTORY": ".", "SERVICES": `{}`, "CROSS_TARGETS": `[]`, "MAX_PARALLEL": "2", "TIMEOUT": "360",
+		"MATRIX_REASON": "", "RACE_ENABLED": "true", "RACE_REASON": "", "PREPARATION_DIRECTORY": ".", "SERVICES": `{}`, "CROSS_TARGETS": `[]`, "MAX_PARALLEL": "2", "TIMEOUT": "360", "BASELINE_CHECKS": "[true,true,true,true,true,true,true]", "EXCEPTION_REASON": "", "TEST_FLAGS": "-v --race=false -race -timeout 10m", "RUN_BUILD": "false", "BUILD_PACKAGES": "", "BUILD_FLAGS": "", "BUILD_REASON": "",
 	}
 	cases := []struct {
 		name      string
@@ -94,20 +122,29 @@ func TestCommonGoMatrixValidation(t *testing.T) {
 		valid     bool
 	}{
 		{"normal", nil, true},
+		{"empty-flags", map[string]string{"TEST_FLAGS": ""}, true},
+		{"race-only-flags", map[string]string{"TEST_FLAGS": "-race --race=false"}, true},
 		{"moving-test-ubuntu", map[string]string{"PLATFORMS": `["ubuntu-latest"]`}, false},
 		{"moving-analysis-ubuntu", map[string]string{"ANALYSIS_PLATFORM": "ubuntu-latest"}, false},
 		{"moving-race-ubuntu", map[string]string{"RACE_PLATFORM": "ubuntu-latest"}, false},
-		{"versioned-arm", map[string]string{"PLATFORMS": `["ubuntu-24.04-arm"]`}, true},
+		{"multiple-arches", map[string]string{"PLATFORMS": `["ubuntu-26.04"]`, "ARCHES": `["amd64","386"]`}, true},
+		{"versioned-arm", map[string]string{"PLATFORMS": `["ubuntu-24.04-arm"]`, "ANALYSIS_PLATFORM": "ubuntu-24.04-arm"}, true},
 		{"traversal", map[string]string{"MODULES": `["../outside"]`}, false},
 		{"git-metadata", map[string]string{"MODULES": `[".git/hooks"]`}, false},
 		{"duplicate-modules", map[string]string{"MODULES": `[".","."]`}, false},
 		{"invalid-json", map[string]string{"MODULES": `not json`}, false},
 		{"single-version", map[string]string{"VERSIONS": `["1.27.x"]`}, false},
-		{"explained-single-version", map[string]string{"VERSIONS": `["1.27.x"]`, "MATRIX_REASON": "module supports the newer toolchain only"}, true},
+		{"explained-single-version", map[string]string{"VERSIONS": `["1.27.x"]`, "MATRIX_REASON": "module supports the newer toolchain only", "ANALYSIS_VERSION": "1.27.x"}, true},
+		{"baseline-only", map[string]string{"VERSIONS": `["1.26.x"]`, "PLATFORMS": `["ubuntu-26.04"]`, "RACE_VERSION": "1.26.x", "MATRIX_REASON": "single supported toolchain"}, true},
 		{"disabled-race", map[string]string{"RACE_ENABLED": "false"}, false},
 		{"explained-disabled-race", map[string]string{"RACE_ENABLED": "false", "RACE_REASON": "target does not support the detector"}, true},
 		{"missing-race-version", map[string]string{"RACE_VERSION": "1.25.x"}, false},
+		{"redundant-build", map[string]string{"RUN_BUILD": "true"}, false},
+		{"explained-build", map[string]string{"RUN_BUILD": "true", "BUILD_REASON": "validate command linking outside the selected test packages"}, true},
+		{"distinct-build", map[string]string{"BUILD_PACKAGES": "./cmd/tool", "RUN_BUILD": "true"}, true},
 		{"zero-concurrency", map[string]string{"MAX_PARALLEL": "0"}, false},
+		{"reduced-baseline", map[string]string{"BASELINE_CHECKS": "[true,true,false,true,true,true,true]"}, false},
+		{"explained-baseline", map[string]string{"BASELINE_CHECKS": "[true,true,false,true,true,true,true]", "EXCEPTION_REASON": "documented target limitation"}, true},
 		{"invalid-services", map[string]string{"SERVICES": `[]`}, false},
 		{"services-linux", map[string]string{"PLATFORMS": `["ubuntu-26.04"]`, "SERVICES": `{"http":{"image":"nginx:1.28-alpine"}}`}, true},
 		{"services-windows", map[string]string{"SERVICES": `{"http":{"image":"nginx:1.28-alpine"}}`}, false},
@@ -116,7 +153,8 @@ func TestCommonGoMatrixValidation(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			cmd := exec.CommandContext(t.Context(), "bash", "-e", "-c", script)
-			cmd.Env = append(os.Environ(), "GITHUB_ACTIONS=true")
+			output := filepath.Join(t.TempDir(), "outputs")
+			cmd.Env = append(os.Environ(), "GITHUB_ACTIONS=true", "GITHUB_OUTPUT="+output)
 			for key, value := range defaults {
 				if replacement, ok := tc.overrides[key]; ok {
 					value = replacement
@@ -127,6 +165,45 @@ func TestCommonGoMatrixValidation(t *testing.T) {
 			if (err == nil) != tc.valid {
 				t.Fatalf("valid=%t: %v\n%s", tc.valid, err, out)
 			}
+			if tc.valid {
+				data, err := os.ReadFile(output)
+				if err != nil {
+					t.Fatal(err)
+				}
+				values := map[string]string{}
+				for _, line := range strings.Split(string(data), "\n") {
+					k, v, ok := strings.Cut(line, "=")
+					if ok {
+						values[k] = v
+					}
+				}
+				wantFlags := "-v -timeout 10m"
+				if tc.name == "empty-flags" || tc.name == "race-only-flags" {
+					wantFlags = ""
+				}
+				if values["test-flags"] != wantFlags {
+					t.Errorf("normal tests retain race instrumentation or lose flags: %v", values)
+				}
+				var matrix struct{ Include []map[string]string }
+				if err := json.Unmarshal([]byte(values["test-matrix"]), &matrix); err != nil {
+					t.Fatal(err)
+				}
+				for _, combo := range matrix.Include {
+					if combo["go-version"] == defaults["ANALYSIS_VERSION"] && combo["platform"] == defaults["ANALYSIS_PLATFORM"] && combo["go-arch"] == "" {
+						t.Error("baseline is duplicated in the remaining matrix")
+					}
+				}
+				if tc.name == "multiple-arches" && len(matrix.Include) != 2 {
+					t.Errorf("architectures lost from remaining matrix: %v", matrix.Include)
+				}
+				if tc.name == "normal" && len(matrix.Include) != 3 {
+					t.Errorf("remaining combinations: %v", matrix.Include)
+				}
+				if tc.name == "baseline-only" && (len(matrix.Include) != 0 || values["has-tests"] != "false") {
+					t.Errorf("baseline-only matrix should skip the remaining job: %v", values)
+				}
+			}
+
 		})
 	}
 }
@@ -218,5 +295,43 @@ fi
 	failed.Dir, failed.Env = cmd.Dir, cmd.Env
 	if err := failed.Run(); err == nil {
 		t.Fatal("NilAway findings must fail the operation")
+	}
+}
+
+func TestCommonGoCompletionRejectsFailedOrSkippedGates(t *testing.T) {
+	script := commonGoCI(t).Jobs["complete"].Steps[0].Run
+	for _, tc := range []struct {
+		name, job, result string
+		pass              bool
+	}{
+		{"all-pass", "tests", "success", true}, {"optional-skipped", "tests", "skipped", true},
+		{"baseline-failed", "baseline", "failure", false}, {"baseline-skipped", "baseline", "skipped", false},
+		{"preflight-skipped", "preflight", "skipped", false}, {"analysis-failed", "analysis", "failure", false},
+		{"race-cancelled", "race", "cancelled", false},
+		{"analysis-skipped", "analysis", "skipped", false},
+		{"race-skipped", "race", "skipped", false},
+		{"build-skipped", "build", "skipped", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			values := map[string]map[string]string{}
+			for _, n := range []string{"validate", "preflight", "baseline", "tests", "analysis", "race", "integration", "build"} {
+				values[n] = map[string]string{"result": "success"}
+			}
+			values[tc.job]["result"] = tc.result
+			data, err := json.Marshal(values)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.CommandContext(t.Context(), "bash", "-e", "-c", script)
+			hasTests := "true"
+			if tc.name == "optional-skipped" {
+				hasTests = "false"
+			}
+			cmd.Env = append(os.Environ(), "RESULTS="+string(data), "HAS_TESTS="+hasTests, "ANALYSIS_ENABLED=true", "RACE_ENABLED=true", "INTEGRATION_ENABLED=true", "BUILD_ENABLED=true")
+			out, err := cmd.CombinedOutput()
+			if (err == nil) != tc.pass {
+				t.Fatalf("aggregate pass=%t, want %t: %s", err == nil, tc.pass, out)
+			}
+		})
 	}
 }

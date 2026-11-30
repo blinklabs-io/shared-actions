@@ -1,8 +1,10 @@
 # Common Go CI
 
-`reuseable-go-ci.yml` can be called by any repository. Its typed inputs configure
-Go versions, versioned runner labels, maintained modules and required extras.
-The caller owns events, filters, permissions and release dependencies.
+`reuseable-go-ci.yml` is a read-only CI entry point for Go libraries and
+applications. Callers select events, permissions and a reviewed workflow commit.
+Typed inputs describe maintained modules, supported platforms and necessary
+preparation. Ordinary tests compile their own packages; binary builds run only
+when distinct targets, build flags or cross-build targets are configured.
 
 ```yaml
 jobs:
@@ -12,62 +14,100 @@ jobs:
       module-directories: '[".","openapi"]'
 ```
 
-The default tests Go 1.26.x and 1.27.x and runs an independent Linux race pass
-on Go 1.27.x. One quality job per module and target architecture uses Go 1.26.x
-for full vet, lint, formatting and NilAway. Those operations run sequentially and report
-results even if an earlier quality operation fails, provided Go setup and source
-preparation succeeded. The quality job does not depend on the test result.
-Any failed operation fails the job.
+## Stage order
 
-Matrices express differences in Go version, platform, architecture and module.
-Routine quality operations share one setup rather than expanding into a matrix
-of tools. The standalone NilAway entry point and Go CI use the same
-`go-nilaway` action for tool installation and analysis.
+```mermaid
+flowchart TD
+  V[Validate settings] --> F[Formatting and module integrity]
+  F --> B[Prepare source, check tidiness, vet, lint and baseline tests]
+  B --> T[Remaining test matrix]
+  B --> A[NilAway and vulnerability analysis]
+  B --> R[Race tests]
+  B --> I[Configured additional test suites]
+  B --> P[Configured binary and cross-platform builds]
+  T --> C[Go CI result]
+  A --> C
+  R --> C
+  I --> C
+  P --> C
+```
 
-## Caller settings
+A failed gate prevents later stages from starting. The fast gate does not start
+service containers or compile application binaries. The baseline uses one Go
+version and Linux runner, covering the configured architectures. Its test
+results count toward coverage: the remaining matrix excludes those completed
+combinations, and an empty remainder is skipped.
 
-`module-directories` is a JSON array of repository-relative module paths, shared
-by the test, quality and race jobs. Normal build/test flags and extra test suites
-apply to each listed module. Group modules with compatible preparation and test
-requirements in the same call; use another call to this same template when a
-module actually requires a different build environment.
+Every maintained module must pass each gate before the next stage begins.
+Deeper analysis, race, additional suites and binary builds can run concurrently
+after the baseline. They share the service and preparation settings, rather
+than inheriting generated files or binaries from another runner. The final
+`Go CI` check requires the gates and every enabled stage to pass; an intentionally
+unconfigured stage may be skipped. Publishing belongs to the caller and must
+depend on CI success and its permitted release event.
 
-Services and system dependencies remain available in every stage that runs
-`pre-test-command`. Preparation runs from `preparation-directory` (the repository
-root by default), before build/vet, so one root preparation can support nested
-modules. Separate preparation is a caller setting when a module needs it.
-Service containers require Linux runners; incompatible platform selections are
-rejected before the matrices start.
+## What the checks mean
 
-Do not blindly discover and run every `go.mod`. Firmware, downloadable source
-snapshots and native web applications require their supported environment and
-checks. Account for their coverage before removing an existing workflow.
+| Check | Meaning |
+|---|---|
+| Formatting | Reject repository formatter and gofumpt differences without editing files. |
+| Module integrity | Download dependencies and verify that cached archives and extracted files are intact. |
+| Module tidiness | After source preparation, require `go mod tidy -diff` to find no changes. |
+| Vet and lint | Check the supported source and tests for errors and configured static-analysis findings. |
+| Baseline tests | Run normal tests on one supported Linux configuration; `go test` compiles the packages itself. |
+| Remaining tests | Exercise the other configured Go versions, platforms and architectures. |
+| NilAway | Analyze possible nil flows across the maintained module. |
+| Vulnerability scan | Check all module packages for reachable known Go vulnerabilities. |
+| Race tests | Run a separate Linux `go test -race` pass. |
+| Binary builds | Validate actual command targets, build flags or cross-compilation targets after the baseline. |
 
-Ubuntu runner labels must include a release, such as `ubuntu-26.04` or
-`ubuntu-24.04-arm`; moving `ubuntu-latest` labels are rejected. Other native
-platforms can be selected explicitly for tests. Analysis defaults to
-`ubuntu-26.04`, and race testing requires a versioned Ubuntu runner.
+Integrity, tidiness, formatting, vet, lint, NilAway, vulnerability scanning and
+race detection default to enabled. Disabling a standard quality check requires
+`baseline-exception-reason`; disabling race requires `race-reason`. Selecting a
+single Go version requires `go-versions-reason`. Reasons describe a reviewed
+platform or project constraint; they do not make a failed check pass.
 
-Formatting and NilAway are part of the quality baseline. A caller selecting a
-single Go version must provide `go-versions-reason`; a target that cannot run
-the race detector must provide `race-reason` when disabling `race-enabled`.
-Recorded explanations belong in the calling repository's configuration and
-review. A newly reported code failure is a finding to fix, not an automatic
-reason to disable a check.
+Build flags and target packages enable a binary build automatically.
+`run-build: true` without either requires `build-reason`. Library tests do not
+need an additional identical `go build`. Preparation can still build an
+executable when tests actually launch it; that requirement belongs in the
+caller's preparation setting. Release artifacts are produced by the release
+workflow; the CI build checks do not publish or upload binaries.
 
-## Compatibility
+## Matrices and preparation
 
-The common workflow calls implementations at the same commit. Existing test,
-lint, NilAway and security entry points remain available for pinned callers.
-Existing test callers retain their defaults and preparation order. The common
-entry point opts into early preparation and the stronger baseline.
+Defaults test Go 1.26.x and 1.27.x on `ubuntu-26.04`. The baseline uses
+`analysis-go-version`, `analysis-platform` and the configured `go-arches`;
+those combinations must be present in the test matrix. Race uses Go 1.27.x on a
+versioned Ubuntu runner and its host architecture. Ubuntu labels must include
+a release; moving `ubuntu-latest` labels are rejected.
 
-Migrating changes check names. Inspect branch protection and run a pilot before
-changing a required check. Preserve merge-group events, release gates and any
-specialized checks in the caller. Publish and deployment credentials do not
-belong in this read-only CI workflow.
+`module-directories` is a JSON array shared by all stages. Group modules with
+compatible test and build settings in one call. A module with different targets
+can use another call to the same template. Firmware, documentation source
+snapshots and native UI modules need an assessment of their supported checks
+before entering the normal Go matrix.
 
-Security scanning remains available through `reuseable-govulncheck.yml` and can
-be scheduled independently. Go library and Go module releases currently have
-separate entry points. Docker CI, Docker publication, commit policy and release
-dispatch also retain their existing entry points.
+`pre-test-command` runs from `preparation-directory` (repository root by
+default), before the baseline's tidiness, vet, lint and tests. This permits
+generated source to contribute its dependencies before tidiness is checked.
+`golangci-cgo-enabled` and `nilaway-cgo-enabled` are boolean switches forcing
+CGO on for analysis when the module needs it; otherwise Go chooses its default.
+Service containers require Linux test runners and remain available in every
+stage that runs preparation. They are not provisioned for formatting and
+module-integrity checks.
+
+Normal test flags cannot enable or disable the dedicated race pass; both
+`-race` spellings are removed from normal tests and the race step enforces its
+own instrumentation. `test-tags` selects the supported source for vet, tests,
+lint, NilAway, vulnerability analysis and builds. Vulnerability analysis covers
+all module packages, even when normal tests select a narrower package set.
+
+The `go-format`, `go-nilaway` and `go-vulncheck` actions contain the shared
+operations. Standalone entry points remain available for compatible pinned
+callers. Existing test callers retain their default matrix and preparation
+order. The optional complete `test-matrix` input supports the common workflow's
+remaining combinations without changing those legacy defaults.
+
+Migrating changes check names. Inspect required checks and preserve merge-group
+events, specialized suites, release gates and caller comments before adoption.

@@ -26,7 +26,8 @@ See [release and Helm requirements](docs/workflow-contracts.md) before publishin
 or deploying.
 
 The [common Go CI entry point](.github/workflows/reuseable-go-ci.yml) enables
-formatting, lint, NilAway, explicit build/vet, tests and race checks. Its
+formatting, module checks, vet, lint, tests, NilAway, vulnerability and race checks.
+Cheap gates run before expensive stages; distinct binary builds are configured explicitly. Its
 [configuration contract](docs/go-ci.md) uses typed inputs and a shared module
 matrix. The caller chooses events, supported platforms and required extras.
 

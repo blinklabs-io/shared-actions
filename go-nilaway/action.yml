@@ -25,6 +25,9 @@ inputs:
   architecture:
     description: Optional analysis GOARCH; installation always uses the host architecture.
     default: ''
+  tags:
+    description: Build tags selecting the supported Go source files.
+    default: ''
   cgo-enabled:
     description: Optional analysis CGO_ENABLED value.
     default: ''
@@ -58,8 +61,10 @@ runs:
         ADDITIONAL_WORKING_DIRECTORIES: ${{ inputs.additional-working-directories }}
         GOARCH: ${{ inputs.architecture }}
         CGO_ENABLED: ${{ inputs.cgo-enabled == 'true' && '1' || inputs.cgo-enabled == 'false' && '0' || inputs.cgo-enabled }}
+        BUILD_TAGS: ${{ inputs.tags }}
       run: |
         _args=()
+        if [ -n "$BUILD_TAGS" ]; then _args+=(-tags "$BUILD_TAGS"); fi
         if [ -n "$EXCLUDE_PKGS" ]; then _args+=(-exclude-pkgs "$EXCLUDE_PKGS"); fi
         if [ -n "$INCLUDE_PKGS" ]; then _args+=(-include-pkgs "$INCLUDE_PKGS"); fi
         if [ -n "$EXCLUDE_FILE_DOCSTRINGS" ]; then _args+=(-exclude-file-docstrings "$EXCLUDE_FILE_DOCSTRINGS"); fi

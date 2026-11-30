@@ -44,7 +44,7 @@ func TestReusableGoQualityRequiresPreparedSource(t *testing.T) {
 	}
 	checked := 0
 	for _, step := range workflow.Jobs["go-test"].Steps {
-		if step.Name != "golangci-lint" && step.Name != "golangci-lint (additional checks)" && step.Name != "golangci-lint (additional modules)" && step.Name != "Check formatting" && step.Name != "Run NilAway" {
+		if step.Name != "golangci-lint" && step.Name != "golangci-lint (additional checks)" && step.Name != "golangci-lint (additional modules)" && step.Name != "Check formatting" && step.Name != "Run NilAway" && step.Name != "Check known Go vulnerabilities" {
 			continue
 		}
 		checked++
@@ -73,8 +73,8 @@ func TestReusableGoQualityRequiresPreparedSource(t *testing.T) {
 			})
 		}
 	}
-	if checked != 5 {
-		t.Fatalf("checked %d quality steps, want 5", checked)
+	if checked != 6 {
+		t.Fatalf("checked %d quality steps, want 6", checked)
 	}
 }
 
@@ -131,11 +131,7 @@ func TestReusableGoTestWorkflowUsesMatrixArchitectureAndEffectiveGuards(t *testi
 			t.Errorf("%s GOARCH = %q, want matrix.go-arch", name, got)
 		}
 	}
-	formatRun := steps["Check formatting"].Run
-	if !strings.Contains(formatRun, "_diff=\"$(golangci-lint fmt \"$@\" --diff 2>&1)\"") ||
-		!strings.Contains(formatRun, "_format_status") || strings.Contains(formatRun, "| grep") {
-		t.Errorf("format check does not preserve tool failures and diff output:\n%s", formatRun)
-	}
+
 	if run := steps["Buf format check"].Run; !strings.Contains(run, "buf format -d --exit-code") {
 		t.Errorf("Buf format check does not fail on formatting differences:\n%s", run)
 	}
