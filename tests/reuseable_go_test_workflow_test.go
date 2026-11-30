@@ -23,10 +23,59 @@ type reusableWorkflowFile struct {
 			ID   string            `yaml:"id"`
 			Run  string            `yaml:"run"`
 			Uses string            `yaml:"uses"`
+			If   string            `yaml:"if"`
 			Env  map[string]string `yaml:"env"`
 			With map[string]string `yaml:"with"`
 		} `yaml:"steps"`
 	} `yaml:"jobs"`
+}
+
+func TestReusableGoQualityRequiresPreparedSource(t *testing.T) {
+	workflow := readReusableWorkflow(t, "../.github/workflows/reuseable-go-test.yml")
+	cases := []struct {
+		name, early, late string
+		cancelled, ready  bool
+	}{
+		{"early-ready", "success", "skipped", false, true},
+		{"legacy-ready", "skipped", "success", false, true},
+		{"setup-failed-preparation-skipped", "skipped", "skipped", false, false},
+		{"preparation-failed", "failure", "skipped", false, false},
+		{"cancelled", "success", "skipped", true, false},
+	}
+	checked := 0
+	for _, step := range workflow.Jobs["go-test"].Steps {
+		if step.Name != "golangci-lint" && step.Name != "golangci-lint (additional checks)" && step.Name != "golangci-lint (additional modules)" && step.Name != "Check formatting" && step.Name != "Run NilAway" {
+			continue
+		}
+		checked++
+		condition := strings.TrimPrefix(step.If, "${{ ")
+		guard, _, ok := strings.Cut(condition, " && inputs.")
+		if !ok {
+			t.Fatalf("%s has no separate readiness guard: %s", step.Name, condition)
+		}
+		for _, tc := range cases {
+			t.Run(step.Name+"/"+tc.name, func(t *testing.T) {
+				notCancelled := "1 == 1"
+				if tc.cancelled {
+					notCancelled = "1 == 0"
+				}
+				condition := strings.NewReplacer(
+					"!cancelled()", notCancelled,
+					"steps.setup-go.outcome", "'success'",
+					"steps.prepare-build.outcome", "'"+tc.early+"'",
+					"steps.prepare-test.outcome", "'"+tc.late+"'",
+				).Replace(guard)
+				cmd := exec.CommandContext(t.Context(), "bash", "-c", "[[ "+condition+" ]]")
+				err := cmd.Run()
+				if (err == nil) != tc.ready {
+					t.Fatalf("quality readiness=%t, want %t: %s", err == nil, tc.ready, guard)
+				}
+			})
+		}
+	}
+	if checked != 5 {
+		t.Fatalf("checked %d quality steps, want 5", checked)
+	}
 }
 
 func readReusableWorkflow(t *testing.T, path string) reusableWorkflowFile {
@@ -60,13 +109,22 @@ func TestReusableGoTestWorkflowUsesMatrixArchitectureAndEffectiveGuards(t *testi
 			t.Errorf("%s GOARCH = %q, want matrix.go-arch", name, got)
 		}
 	}
-	for _, name := range []string{"go-vet", "Test additional Go modules", "Run NilAway", "golangci-lint (additional modules)"} {
+	for _, name := range []string{"go-vet", "Test additional Go modules", "golangci-lint (additional modules)"} {
 		if got := steps[name].Env["GOARCH"]; got != "${{ matrix.go-arch }}" {
 			t.Errorf("%s GOARCH = %q, want matrix.go-arch", name, got)
 		}
 	}
-	if _, ok := steps["Install NilAway"].Env["GOARCH"]; ok {
-		t.Error("Install NilAway must build a runner-native binary")
+	foundNilAway := false
+	for _, step := range job.Steps {
+		if step.Name == "Run NilAway" {
+			foundNilAway = true
+			if step.Uses != "$/go-nilaway" || step.With["architecture"] != "${{ matrix.go-arch }}" {
+				t.Error("Go CI must use the shared NilAway operation with the selected analysis architecture")
+			}
+		}
+	}
+	if !foundNilAway {
+		t.Fatal("shared NilAway operation missing")
 	}
 	for _, name := range []string{"golangci-lint", "golangci-lint (additional checks)"} {
 		if got := steps[name].Env["GOARCH"]; got != "${{ matrix.go-arch }}" {
@@ -149,24 +207,32 @@ func TestReusableGoTestRacePassDoesNotOverwriteCoverage(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(fakeBin, "go"), []byte(fakeGo), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("bash", "-e", "-c", raceRun)
-	cmd.Dir = tmp
-	cmd.Env = []string{
-		"PATH=" + fakeBin + ":/usr/bin:/bin",
-		"GO_ARGS_FILE=" + argsFile,
-		"TEST_FLAGS=-coverprofile=coverage.out -covermode=atomic -count=1",
-		"TEST_PACKAGES=./...",
-		"RUNNER_OS=Linux",
-	}
-	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("run race-test script: %v\n%s", err, output)
-	}
-	args, err := os.ReadFile(argsFile)
-	if err != nil {
-		t.Fatalf("read go arguments: %v", err)
-	}
-	if got, want := string(args), "test\n-race\n-count=1\n./...\n"; got != want {
-		t.Errorf("race go arguments = %q, want %q", got, want)
+	for _, flags := range []string{
+		"-coverprofile=coverage.out -covermode=atomic -count=1",
+		"--race=false --coverprofile coverage.out --covermode atomic -count=1",
+		"-race=false -race=true --race --race=true -count=1",
+	} {
+		t.Run(flags, func(t *testing.T) {
+			cmd := exec.Command("bash", "-e", "-c", raceRun)
+			cmd.Dir = tmp
+			cmd.Env = []string{
+				"PATH=" + fakeBin + ":/usr/bin:/bin",
+				"GO_ARGS_FILE=" + argsFile,
+				"TEST_FLAGS=" + flags,
+				"TEST_PACKAGES=./...",
+				"RUNNER_OS=Linux",
+			}
+			if output, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("run race-test script: %v\n%s", err, output)
+			}
+			args, err := os.ReadFile(argsFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, want := string(args), "test\n-race\n-count=1\n./...\n"; got != want {
+				t.Errorf("race go arguments = %q, want %q", got, want)
+			}
+		})
 	}
 }
 

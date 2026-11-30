@@ -94,30 +94,13 @@ jobs:
       - name: Enable CGO
         if: inputs.cgo-enabled
         run: echo "CGO_ENABLED=1" >> "$GITHUB_ENV"
-      - name: install nilaway
-        env:
-          INSTALL_WITH_LOCAL_TOOLCHAIN: ${{ inputs.install-with-local-toolchain }}
-          NILAWAY_VERSION: ${{ inputs.nilaway-version }}
-        run: |
-          if [ "$INSTALL_WITH_LOCAL_TOOLCHAIN" = "true" ]; then
-            GOTOOLCHAIN=local go install "go.uber.org/nilaway/cmd/nilaway@${NILAWAY_VERSION}"
-          else
-            go install "go.uber.org/nilaway/cmd/nilaway@${NILAWAY_VERSION}"
-          fi
-      - name: run nilaway
-        env:
-          INCLUDE_PKGS: ${{ inputs.include-pkgs }}
-          EXCLUDE_PKGS: ${{ inputs.exclude-pkgs }}
-          EXCLUDE_FILE_DOCSTRINGS: ${{ inputs.exclude-file-docstrings }}
-        run: |
-          _args=()
-          if [ -n "$EXCLUDE_PKGS" ]; then
-            _args+=(-exclude-pkgs "$EXCLUDE_PKGS")
-          fi
-          if [ -n "$INCLUDE_PKGS" ]; then
-            _args+=(-include-pkgs "$INCLUDE_PKGS")
-          fi
-          if [ -n "$EXCLUDE_FILE_DOCSTRINGS" ]; then
-            _args+=(-exclude-file-docstrings "$EXCLUDE_FILE_DOCSTRINGS")
-          fi
-          nilaway "${_args[@]}" ./...
+      - name: Run NilAway
+        uses: $/go-nilaway
+        with:
+          version: ${{ inputs.nilaway-version }}
+          cgo-enabled: ${{ inputs.cgo-enabled && '1' || '' }}
+          install-with-local-toolchain: ${{ inputs.install-with-local-toolchain }}
+          working-directory: ${{ inputs.working-directory }}
+          include-pkgs: ${{ inputs.include-pkgs }}
+          exclude-pkgs: ${{ inputs.exclude-pkgs }}
+          exclude-file-docstrings: ${{ inputs.exclude-file-docstrings }}

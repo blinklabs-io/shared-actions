@@ -12,5 +12,8 @@ jobs:
   fixture:
     uses: ./.github/workflows/reuseable-go-ci.yml
     with:
-      config: >-
-        {"test-env":"GO_CI_FIXTURE=enabled","modules":[{"working-directory":"tests/fixtures/go-ci"},{"working-directory":"tests/fixtures/go-ci/nested"}]}
+      module-directories: '["tests/fixtures/go-ci","tests/fixtures/go-ci/nested"]'
+      go-arches: '["386"]'
+      test-env: GO_CI_FIXTURE=enabled
+      services: '{"http":{"image":"nginx:1.28-alpine@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236","ports":["18080:80"]}}'
+      pre-test-command: curl --fail --retry 5 --retry-connrefused http://127.0.0.1:18080/ > "$RUNNER_TEMP/go-ci-preparation.html"

@@ -14,10 +14,9 @@ permissions:
   contents: read
 jobs:
   test:
-    uses: blinklabs-io/shared-actions/.github/workflows/reuseable-go-test.yml@41843cdf39c98dbace0bf6821535c1e074657b67
+    uses: blinklabs-io/shared-actions/.github/workflows/reuseable-go-ci.yml@<full-commit-sha>
     with:
-      run-build: true
-      run-vet: true
+      module-directories: '["."]'
 ```
 
 Browse [workflow definitions](.github/workflows) for inputs, defaults, secrets,
@@ -28,8 +27,8 @@ or deploying.
 
 The [common Go CI entry point](.github/workflows/reuseable-go-ci.yml) enables
 formatting, lint, NilAway, explicit build/vet, tests and race checks. Its
-[configuration contract](docs/go-ci.md) uses one maintained-module inventory
-across independent stages. Governance owns the caller and rollout settings.
+[configuration contract](docs/go-ci.md) uses typed inputs and a shared module
+matrix. The caller chooses events, supported platforms and required extras.
 
 ## Contribute
 

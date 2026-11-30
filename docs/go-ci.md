@@ -1,79 +1,73 @@
 # Common Go CI
 
-`reuseable-go-ci.yml` is the common entry point for maintained Go modules.
-Governance owns the caller, events, rollout pin and JSON `config` in
-`blinklabs-io/actions/repos-config.yaml`. It grants only `contents: read` and
-does not accept publishing credentials.
+`reuseable-go-ci.yml` can be called by any repository. Its typed inputs configure
+Go versions, versioned runner labels, maintained modules and required extras.
+The caller owns events, filters, permissions and release dependencies.
 
-The default configuration tests Go 1.26.x and 1.27.x, explicitly builds and
-verifies modules, runs full vet, checks formatting and lint, runs NilAway, and
-runs an independent Linux race pass on Go 1.27.x. Static checks and NilAway
-each run once using Go 1.26.x. They have no dependency on the test result, so a
-test failure does not hide their results. A failed stage still fails the caller.
-
-The scanner versions remain the existing implementation defaults. Upgrading a
-scanner is a separate compatibility change. NilAway's analysis toolchain is
-selected centrally instead of repeating a setting in every repository.
-
-## Module inventory
-
-An empty configuration selects the root module. A maintained nested module is
-declared once, and the same inventory drives tests, lint, formatting, vet,
-NilAway and race checks:
-
-```json
-{
-  "modules": [
-    {"working-directory": "."},
-    {"working-directory": "openapi"}
-  ]
-}
+```yaml
+jobs:
+  ci:
+    uses: blinklabs-io/shared-actions/.github/workflows/reuseable-go-ci.yml@<full-commit-sha>
+    with:
+      module-directories: '[".","openapi"]'
 ```
 
-Common settings are inherited by each module. A module can override required
-platforms, dependencies, packages, build tags, services, preparation and extra
-test suites. These settings describe a capability, not a repository name.
-Module-specific preparation runs from that module's working directory, before
-build and vet. A root preparation command that does not apply to a nested
-module must be overridden there.
+The default tests Go 1.26.x and 1.27.x and runs an independent Linux race pass
+on Go 1.27.x. One quality job per module and target architecture uses Go 1.26.x
+for full vet, lint, formatting and NilAway. Those operations run sequentially and report
+results even if an earlier quality operation fails, provided Go setup and source
+preparation succeeded. The quality job does not depend on the test result.
+Any failed operation fails the job.
 
-Do not blindly discover every `go.mod` and run it. Firmware, downloadable
-documentation snapshots and native web applications need their supported build
-environment and checks. Classify those modules during governance migration and
-account for their coverage before removing any old workflow.
+Matrices express differences in Go version, platform, architecture and module.
+Routine quality operations share one setup rather than expanding into a matrix
+of tools. The standalone NilAway entry point and Go CI use the same
+`go-nilaway` action for tool installation and analysis.
 
-`go-ci/settings.json` defines accepted settings, types and common defaults.
-Go matrices and services use JSON strings as in the existing implementation.
-Unknown keys, invalid module paths, duplicate modules, ambiguous per-tool
-selectors and excessive matrices are rejected before any module stage starts.
-Use `analysis-go-version` and `analysis-platform` instead of distinct linter and
-NilAway selectors. Existing per-tool additional-module lists are replaced by
-`modules`.
+## Caller settings
 
-Turning off a baseline check, or changing the standard Go version matrix,
-requires a nonempty explanation under `exceptions` for that setting. Such
-exceptions must be justified in governance review; a newly reported code
-failure is a finding to fix, not an automatic exemption. Checks cannot be
-silently disabled with false strings or a race flag that overrides the race
-stage. Each JSON configuration is limited to 64 KiB and sixteen modules.
+`module-directories` is a JSON array of repository-relative module paths, shared
+by the test, quality and race jobs. Normal build/test flags and extra test suites
+apply to each listed module. Group modules with compatible preparation and test
+requirements in the same call; use another call to this same template when a
+module actually requires a different build environment.
 
-## Compatibility and rollout
+Services and system dependencies remain available in every stage that runs
+`pre-test-command`. Preparation runs from `preparation-directory` (the repository
+root by default), before build/vet, so one root preparation can support nested
+modules. Separate preparation is a caller setting when a module needs it.
+Service containers require Linux runners; incompatible platform selections are
+rejected before the matrices start.
 
-The common workflow delegates to `reuseable-go-test.yml` at the same commit.
-The existing test, lint, NilAway and security entry points remain available for
-pinned callers. Existing test callers retain their input defaults and their
-preparation order. Only the new common entry point selects the stronger defaults
-and early preparation.
+Do not blindly discover and run every `go.mod`. Firmware, downloadable source
+snapshots and native web applications require their supported environment and
+checks. Account for their coverage before removing an existing workflow.
 
-Callers own merge-group triggers and release dependencies. Migrating changes
-check names; inspect branch protection and run a pilot before changing a
-required check. Preserve release gates and replace superseded workflow files
-atomically through governance. Keep paused repositories in the comparison and
-render verification without enabling their sync.
+Ubuntu runner labels must include a release, such as `ubuntu-26.04` or
+`ubuntu-24.04-arm`; moving `ubuntu-latest` labels are rejected. Other native
+platforms can be selected explicitly for tests. Analysis defaults to
+`ubuntu-26.04`, and race testing requires a versioned Ubuntu runner.
 
-Go security remains `reuseable-govulncheck.yml`; its scheduled scanning can be
-governed independently of normal PR checks. Go library release and Go module
-release are currently separate entry points. Docker CI, Docker publication,
-commit policy and release dispatch each retain their existing single entry
-point. Their contracts and possible release consolidation are separate from
-enabling this Go CI baseline.
+Formatting and NilAway are part of the quality baseline. A caller selecting a
+single Go version must provide `go-versions-reason`; a target that cannot run
+the race detector must provide `race-reason` when disabling `race-enabled`.
+Recorded explanations belong in the calling repository's configuration and
+review. A newly reported code failure is a finding to fix, not an automatic
+reason to disable a check.
+
+## Compatibility
+
+The common workflow calls implementations at the same commit. Existing test,
+lint, NilAway and security entry points remain available for pinned callers.
+Existing test callers retain their defaults and preparation order. The common
+entry point opts into early preparation and the stronger baseline.
+
+Migrating changes check names. Inspect branch protection and run a pilot before
+changing a required check. Preserve merge-group events, release gates and any
+specialized checks in the caller. Publish and deployment credentials do not
+belong in this read-only CI workflow.
+
+Security scanning remains available through `reuseable-govulncheck.yml` and can
+be scheduled independently. Go library and Go module releases currently have
+separate entry points. Docker CI, Docker publication, commit policy and release
+dispatch also retain their existing entry points.
