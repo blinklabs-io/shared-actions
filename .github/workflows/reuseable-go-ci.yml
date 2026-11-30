@@ -28,6 +28,7 @@ jobs:
           config: ${{ inputs.config }}
 
   tests:
+    name: Tests (${{ matrix.settings['working-directory'] }})
     needs: prepare
     strategy:
       fail-fast: false
@@ -89,6 +90,7 @@ jobs:
       working-directory: ${{ matrix.settings['working-directory'] }}
 
   checks:
+    name: Checks (${{ matrix.settings['working-directory'] }})
     needs: prepare
     strategy:
       fail-fast: false
@@ -150,6 +152,7 @@ jobs:
       working-directory: ${{ matrix.settings['working-directory'] }}
 
   nilaway:
+    name: NilAway (${{ matrix.settings['working-directory'] }})
     needs: prepare
     strategy:
       fail-fast: false
@@ -211,6 +214,7 @@ jobs:
       working-directory: ${{ matrix.settings['working-directory'] }}
 
   race:
+    name: Race (${{ matrix.settings['working-directory'] }})
     needs: prepare
     if: needs.prepare.outputs.has-race == 'true'
     strategy:
