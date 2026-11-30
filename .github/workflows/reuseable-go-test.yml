@@ -13,6 +13,16 @@ on:
         required: false
         type: string
         default: '[""]'
+      prepare-before-build:
+        description: Prepare source/build assets before explicit build and vet checks.
+        required: false
+        type: boolean
+        default: false
+      run-tests:
+        description: Run normal, additional and nested-module tests. Independent analysis and race stages disable this.
+        required: false
+        type: boolean
+        default: true
       test-flags:
         description: Extra flags to pass to `go test` (e.g. "-race").
         required: false
@@ -331,6 +341,13 @@ jobs:
         run: |
           go mod download
           go mod verify
+      - name: Prepare build inputs
+        if: inputs.prepare-before-build && runner.os == 'Linux' && inputs.pre-test-command != ''
+        shell: bash
+        env:
+          PRE_TEST_COMMAND: ${{ inputs.pre-test-command }}
+        run: |
+          bash -c "$PRE_TEST_COMMAND"
       - name: go-build
         if: inputs.run-build
         shell: bash
@@ -378,13 +395,14 @@ jobs:
           # shellcheck disable=SC2086
           go vet "${_flags[@]}" $_packages
       - name: Pre-test command
-        if: runner.os == 'Linux' && inputs.pre-test-command != ''
+        if: ${{ !inputs.prepare-before-build && runner.os == 'Linux' && inputs.pre-test-command != '' }}
         shell: bash
         env:
           PRE_TEST_COMMAND: ${{ inputs.pre-test-command }}
         run: |
           bash -c "$PRE_TEST_COMMAND"
       - name: go-test
+        if: inputs.run-tests
         shell: bash
         env:
           TEST_FLAGS: ${{ inputs.test-flags }}
@@ -422,7 +440,7 @@ jobs:
             go test "${_build_flags[@]}" $_packages
           fi
       - name: go-test-extra
-        if: inputs.extra-test-packages != ''
+        if: inputs.run-tests && inputs.extra-test-packages != ''
         shell: bash
         env:
           TEST_FLAGS: ${{ inputs.extra-test-flags }}
@@ -453,7 +471,7 @@ jobs:
             go test "${_build_flags[@]}" $TEST_PACKAGES
           fi
       - name: Test additional Go modules
-        if: inputs.additional-module-directories != ''
+        if: inputs.run-tests && inputs.additional-module-directories != ''
         shell: bash
         env:
           MODULE_DIRECTORIES: ${{ inputs.additional-module-directories }}
@@ -654,7 +672,7 @@ jobs:
             exit 1
           fi
       - name: Upload coverage to Codecov
-        if: runner.os == 'Linux' && inputs.upload-coverage
+        if: inputs.run-tests && runner.os == 'Linux' && inputs.upload-coverage
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1 https://github.com/codecov/codecov-action/releases/tag/v7.1.1
         with:
           files: ${{ inputs.working-directory }}/${{ inputs.coverage-file }}

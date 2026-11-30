@@ -26,6 +26,11 @@ and secrets. Filenames retain the `reuseable-` spelling for compatibility.
 See [release and Helm requirements](docs/workflow-contracts.md) before publishing
 or deploying.
 
+The [common Go CI entry point](.github/workflows/reuseable-go-ci.yml) enables
+formatting, lint, NilAway, explicit build/vet, tests and race checks. Its
+[configuration contract](docs/go-ci.md) uses one maintained-module inventory
+across independent stages. Governance owns the caller and rollout settings.
+
 ## Contribute
 
 Read [AGENTS.md](AGENTS.md) for compatibility, security, review, and validation

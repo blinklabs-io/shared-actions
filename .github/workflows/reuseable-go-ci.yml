@@ -1,0 +1,273 @@
+name: Common Go CI
+
+on:
+  workflow_call:
+    inputs:
+      config:
+        description: JSON maintained-module settings governed by repos-config.yaml.
+        type: string
+        required: false
+        default: '{}'
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      tests: ${{ steps.config.outputs.tests }}
+      analysis: ${{ steps.config.outputs.analysis }}
+      race: ${{ steps.config.outputs.race }}
+      has-race: ${{ steps.config.outputs.has-race }}
+    steps:
+      - name: Validate common Go CI settings
+        id: config
+        uses: $/go-ci
+        with:
+          config: ${{ inputs.config }}
+
+  tests:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include: ${{ fromJSON(needs.prepare.outputs.tests) }}
+    uses: ./.github/workflows/reuseable-go-test.yml
+    with:
+      build-flags: ${{ matrix.settings['build-flags'] }}
+      build-packages: ${{ matrix.settings['build-packages'] }}
+      check-format: ${{ matrix.settings['check-format'] }}
+      check-mod-tidy: ${{ matrix.settings['check-mod-tidy'] }}
+      coverage-file: ${{ matrix.settings['coverage-file'] }}
+      cross-build-go-version: ${{ matrix.settings['cross-build-go-version'] }}
+      cross-build-max-parallel: ${{ matrix.settings['cross-build-max-parallel'] }}
+      cross-build-targets: ${{ matrix.settings['cross-build-targets'] }}
+      extra-test-flags: ${{ matrix.settings['extra-test-flags'] }}
+      extra-test-packages: ${{ matrix.settings['extra-test-packages'] }}
+      forbidden-go-imports: ${{ matrix.settings['forbidden-go-imports'] }}
+      go-arches: ${{ matrix.settings['go-arches'] }}
+      go-versions: ${{ matrix.settings['go-versions'] }}
+      golangci-cgo-enabled: ${{ matrix.settings['golangci-cgo-enabled'] }}
+      golangci-extra-args: ${{ matrix.settings['golangci-extra-args'] }}
+      golangci-go-version: ${{ matrix.settings['golangci-go-version'] }}
+      golangci-platform: ${{ matrix.settings['golangci-platform'] }}
+      golangci-version: ${{ matrix.settings['golangci-version'] }}
+      max-parallel: ${{ matrix.settings['max-parallel'] }}
+      nilaway-cgo-enabled: ${{ matrix.settings['nilaway-cgo-enabled'] }}
+      nilaway-exclude-file-docstrings: ${{ matrix.settings['nilaway-exclude-file-docstrings'] }}
+      nilaway-exclude-pkgs: ${{ matrix.settings['nilaway-exclude-pkgs'] }}
+      nilaway-go-version: ${{ matrix.settings['nilaway-go-version'] }}
+      nilaway-include-pkgs: ${{ matrix.settings['nilaway-include-pkgs'] }}
+      nilaway-platform: ${{ matrix.settings['nilaway-platform'] }}
+      nilaway-version: ${{ matrix.settings['nilaway-version'] }}
+      platforms: ${{ matrix.settings['platforms'] }}
+      prepare-before-build: ${{ matrix.settings['prepare-before-build'] }}
+      pre-test-command: ${{ matrix.settings['pre-test-command'] }}
+      run-buf-checks: ${{ matrix.settings['run-buf-checks'] }}
+      run-build: ${{ matrix.settings['run-build'] }}
+      run-golangci-lint: ${{ matrix.settings['run-golangci-lint'] }}
+      run-nilaway: ${{ matrix.settings['run-nilaway'] }}
+      run-race-test: ${{ matrix.settings['run-race-test'] }}
+      run-tests: ${{ matrix.settings['run-tests'] }}
+      run-vet: ${{ matrix.settings['run-vet'] }}
+      services: ${{ matrix.settings['services'] }}
+      setup-go-cache: ${{ matrix.settings['setup-go-cache'] }}
+      submodules: ${{ matrix.settings['submodules'] }}
+      system-dependencies: ${{ matrix.settings['system-dependencies'] }}
+      test-env: ${{ matrix.settings['test-env'] }}
+      test-flags: ${{ matrix.settings['test-flags'] }}
+      test-ldflags: ${{ matrix.settings['test-ldflags'] }}
+      test-packages: ${{ matrix.settings['test-packages'] }}
+      test-tags: ${{ matrix.settings['test-tags'] }}
+      timeout-minutes: ${{ matrix.settings['timeout-minutes'] }}
+      upload-coverage: ${{ matrix.settings['upload-coverage'] }}
+      verify-buf-generated: ${{ matrix.settings['verify-buf-generated'] }}
+      verify-modules: ${{ matrix.settings['verify-modules'] }}
+      windows-test-packages: ${{ matrix.settings['windows-test-packages'] }}
+      working-directory: ${{ matrix.settings['working-directory'] }}
+
+  checks:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include: ${{ fromJSON(needs.prepare.outputs.analysis) }}
+    uses: ./.github/workflows/reuseable-go-test.yml
+    with:
+      build-flags: ${{ matrix.settings['build-flags'] }}
+      build-packages: ${{ matrix.settings['build-packages'] }}
+      check-format: ${{ matrix.settings['check-format'] }}
+      check-mod-tidy: ${{ matrix.settings['check-mod-tidy'] }}
+      coverage-file: ${{ matrix.settings['coverage-file'] }}
+      cross-build-go-version: ${{ matrix.settings['cross-build-go-version'] }}
+      cross-build-max-parallel: ${{ matrix.settings['cross-build-max-parallel'] }}
+      cross-build-targets: ${{ matrix.settings['cross-build-targets'] }}
+      extra-test-flags: ${{ matrix.settings['extra-test-flags'] }}
+      extra-test-packages: ${{ matrix.settings['extra-test-packages'] }}
+      forbidden-go-imports: ${{ matrix.settings['forbidden-go-imports'] }}
+      go-arches: ${{ matrix.settings['go-arches'] }}
+      go-versions: ${{ matrix.settings['go-versions'] }}
+      golangci-cgo-enabled: ${{ matrix.settings['golangci-cgo-enabled'] }}
+      golangci-extra-args: ${{ matrix.settings['golangci-extra-args'] }}
+      golangci-go-version: ${{ matrix.settings['golangci-go-version'] }}
+      golangci-platform: ${{ matrix.settings['golangci-platform'] }}
+      golangci-version: ${{ matrix.settings['golangci-version'] }}
+      max-parallel: ${{ matrix.settings['max-parallel'] }}
+      nilaway-cgo-enabled: ${{ matrix.settings['nilaway-cgo-enabled'] }}
+      nilaway-exclude-file-docstrings: ${{ matrix.settings['nilaway-exclude-file-docstrings'] }}
+      nilaway-exclude-pkgs: ${{ matrix.settings['nilaway-exclude-pkgs'] }}
+      nilaway-go-version: ${{ matrix.settings['nilaway-go-version'] }}
+      nilaway-include-pkgs: ${{ matrix.settings['nilaway-include-pkgs'] }}
+      nilaway-platform: ${{ matrix.settings['nilaway-platform'] }}
+      nilaway-version: ${{ matrix.settings['nilaway-version'] }}
+      platforms: ${{ matrix.settings['platforms'] }}
+      prepare-before-build: ${{ matrix.settings['prepare-before-build'] }}
+      pre-test-command: ${{ matrix.settings['pre-test-command'] }}
+      run-buf-checks: ${{ matrix.settings['run-buf-checks'] }}
+      run-build: ${{ matrix.settings['run-build'] }}
+      run-golangci-lint: ${{ matrix.settings['run-golangci-lint'] }}
+      run-nilaway: false
+      run-race-test: ${{ matrix.settings['run-race-test'] }}
+      run-tests: ${{ matrix.settings['run-tests'] }}
+      run-vet: ${{ matrix.settings['run-vet'] }}
+      services: ${{ matrix.settings['services'] }}
+      setup-go-cache: ${{ matrix.settings['setup-go-cache'] }}
+      submodules: ${{ matrix.settings['submodules'] }}
+      system-dependencies: ${{ matrix.settings['system-dependencies'] }}
+      test-env: ${{ matrix.settings['test-env'] }}
+      test-flags: ${{ matrix.settings['test-flags'] }}
+      test-ldflags: ${{ matrix.settings['test-ldflags'] }}
+      test-packages: ${{ matrix.settings['test-packages'] }}
+      test-tags: ${{ matrix.settings['test-tags'] }}
+      timeout-minutes: ${{ matrix.settings['timeout-minutes'] }}
+      upload-coverage: ${{ matrix.settings['upload-coverage'] }}
+      verify-buf-generated: ${{ matrix.settings['verify-buf-generated'] }}
+      verify-modules: ${{ matrix.settings['verify-modules'] }}
+      windows-test-packages: ${{ matrix.settings['windows-test-packages'] }}
+      working-directory: ${{ matrix.settings['working-directory'] }}
+
+  nilaway:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include: ${{ fromJSON(needs.prepare.outputs.analysis) }}
+    uses: ./.github/workflows/reuseable-go-test.yml
+    with:
+      build-flags: ${{ matrix.settings['build-flags'] }}
+      build-packages: ${{ matrix.settings['build-packages'] }}
+      check-format: false
+      check-mod-tidy: false
+      coverage-file: ${{ matrix.settings['coverage-file'] }}
+      cross-build-go-version: ${{ matrix.settings['cross-build-go-version'] }}
+      cross-build-max-parallel: ${{ matrix.settings['cross-build-max-parallel'] }}
+      cross-build-targets: ${{ matrix.settings['cross-build-targets'] }}
+      extra-test-flags: ${{ matrix.settings['extra-test-flags'] }}
+      extra-test-packages: ${{ matrix.settings['extra-test-packages'] }}
+      forbidden-go-imports: ${{ matrix.settings['forbidden-go-imports'] }}
+      go-arches: ${{ matrix.settings['go-arches'] }}
+      go-versions: ${{ matrix.settings['go-versions'] }}
+      golangci-cgo-enabled: ${{ matrix.settings['golangci-cgo-enabled'] }}
+      golangci-extra-args: ${{ matrix.settings['golangci-extra-args'] }}
+      golangci-go-version: ${{ matrix.settings['golangci-go-version'] }}
+      golangci-platform: ${{ matrix.settings['golangci-platform'] }}
+      golangci-version: ${{ matrix.settings['golangci-version'] }}
+      max-parallel: ${{ matrix.settings['max-parallel'] }}
+      nilaway-cgo-enabled: ${{ matrix.settings['nilaway-cgo-enabled'] }}
+      nilaway-exclude-file-docstrings: ${{ matrix.settings['nilaway-exclude-file-docstrings'] }}
+      nilaway-exclude-pkgs: ${{ matrix.settings['nilaway-exclude-pkgs'] }}
+      nilaway-go-version: ${{ matrix.settings['nilaway-go-version'] }}
+      nilaway-include-pkgs: ${{ matrix.settings['nilaway-include-pkgs'] }}
+      nilaway-platform: ${{ matrix.settings['nilaway-platform'] }}
+      nilaway-version: ${{ matrix.settings['nilaway-version'] }}
+      platforms: ${{ matrix.settings['platforms'] }}
+      prepare-before-build: ${{ matrix.settings['prepare-before-build'] }}
+      pre-test-command: ${{ matrix.settings['pre-test-command'] }}
+      run-buf-checks: false
+      run-build: ${{ matrix.settings['run-build'] }}
+      run-golangci-lint: false
+      run-nilaway: ${{ matrix.settings['run-nilaway'] }}
+      run-race-test: ${{ matrix.settings['run-race-test'] }}
+      run-tests: ${{ matrix.settings['run-tests'] }}
+      run-vet: false
+      services: ${{ matrix.settings['services'] }}
+      setup-go-cache: ${{ matrix.settings['setup-go-cache'] }}
+      submodules: ${{ matrix.settings['submodules'] }}
+      system-dependencies: ${{ matrix.settings['system-dependencies'] }}
+      test-env: ${{ matrix.settings['test-env'] }}
+      test-flags: ${{ matrix.settings['test-flags'] }}
+      test-ldflags: ${{ matrix.settings['test-ldflags'] }}
+      test-packages: ${{ matrix.settings['test-packages'] }}
+      test-tags: ${{ matrix.settings['test-tags'] }}
+      timeout-minutes: ${{ matrix.settings['timeout-minutes'] }}
+      upload-coverage: ${{ matrix.settings['upload-coverage'] }}
+      verify-buf-generated: false
+      verify-modules: false
+      windows-test-packages: ${{ matrix.settings['windows-test-packages'] }}
+      working-directory: ${{ matrix.settings['working-directory'] }}
+
+  race:
+    needs: prepare
+    if: needs.prepare.outputs.has-race == 'true'
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include: ${{ fromJSON(needs.prepare.outputs.race) }}
+    uses: ./.github/workflows/reuseable-go-test.yml
+    with:
+      build-flags: ${{ matrix.settings['build-flags'] }}
+      build-packages: ${{ matrix.settings['build-packages'] }}
+      check-format: ${{ matrix.settings['check-format'] }}
+      check-mod-tidy: ${{ matrix.settings['check-mod-tidy'] }}
+      coverage-file: ${{ matrix.settings['coverage-file'] }}
+      cross-build-go-version: ${{ matrix.settings['cross-build-go-version'] }}
+      cross-build-max-parallel: ${{ matrix.settings['cross-build-max-parallel'] }}
+      cross-build-targets: ${{ matrix.settings['cross-build-targets'] }}
+      extra-test-flags: ${{ matrix.settings['extra-test-flags'] }}
+      extra-test-packages: ${{ matrix.settings['extra-test-packages'] }}
+      forbidden-go-imports: ${{ matrix.settings['forbidden-go-imports'] }}
+      go-arches: ${{ matrix.settings['go-arches'] }}
+      go-versions: ${{ matrix.settings['go-versions'] }}
+      golangci-cgo-enabled: ${{ matrix.settings['golangci-cgo-enabled'] }}
+      golangci-extra-args: ${{ matrix.settings['golangci-extra-args'] }}
+      golangci-go-version: ${{ matrix.settings['golangci-go-version'] }}
+      golangci-platform: ${{ matrix.settings['golangci-platform'] }}
+      golangci-version: ${{ matrix.settings['golangci-version'] }}
+      max-parallel: ${{ matrix.settings['max-parallel'] }}
+      nilaway-cgo-enabled: ${{ matrix.settings['nilaway-cgo-enabled'] }}
+      nilaway-exclude-file-docstrings: ${{ matrix.settings['nilaway-exclude-file-docstrings'] }}
+      nilaway-exclude-pkgs: ${{ matrix.settings['nilaway-exclude-pkgs'] }}
+      nilaway-go-version: ${{ matrix.settings['nilaway-go-version'] }}
+      nilaway-include-pkgs: ${{ matrix.settings['nilaway-include-pkgs'] }}
+      nilaway-platform: ${{ matrix.settings['nilaway-platform'] }}
+      nilaway-version: ${{ matrix.settings['nilaway-version'] }}
+      platforms: ${{ matrix.settings['platforms'] }}
+      prepare-before-build: ${{ matrix.settings['prepare-before-build'] }}
+      pre-test-command: ${{ matrix.settings['pre-test-command'] }}
+      run-buf-checks: ${{ matrix.settings['run-buf-checks'] }}
+      run-build: ${{ matrix.settings['run-build'] }}
+      run-golangci-lint: ${{ matrix.settings['run-golangci-lint'] }}
+      run-nilaway: ${{ matrix.settings['run-nilaway'] }}
+      run-race-test: ${{ matrix.settings['run-race-test'] }}
+      run-tests: ${{ matrix.settings['run-tests'] }}
+      run-vet: ${{ matrix.settings['run-vet'] }}
+      services: ${{ matrix.settings['services'] }}
+      setup-go-cache: ${{ matrix.settings['setup-go-cache'] }}
+      submodules: ${{ matrix.settings['submodules'] }}
+      system-dependencies: ${{ matrix.settings['system-dependencies'] }}
+      test-env: ${{ matrix.settings['test-env'] }}
+      test-flags: ${{ matrix.settings['test-flags'] }}
+      test-ldflags: ${{ matrix.settings['test-ldflags'] }}
+      test-packages: ${{ matrix.settings['test-packages'] }}
+      test-tags: ${{ matrix.settings['test-tags'] }}
+      timeout-minutes: ${{ matrix.settings['timeout-minutes'] }}
+      upload-coverage: ${{ matrix.settings['upload-coverage'] }}
+      verify-buf-generated: ${{ matrix.settings['verify-buf-generated'] }}
+      verify-modules: ${{ matrix.settings['verify-modules'] }}
+      windows-test-packages: ${{ matrix.settings['windows-test-packages'] }}
+      working-directory: ${{ matrix.settings['working-directory'] }}

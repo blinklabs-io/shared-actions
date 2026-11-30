@@ -1,0 +1,16 @@
+name: Test common Go CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  fixture:
+    uses: ./.github/workflows/reuseable-go-ci.yml
+    with:
+      config: >-
+        {"test-env":"GO_CI_FIXTURE=enabled","modules":[{"working-directory":"tests/fixtures/go-ci"},{"working-directory":"tests/fixtures/go-ci/nested"}]}
