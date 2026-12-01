@@ -79,7 +79,7 @@ jobs:
             echo '::error::pre-build-script must resolve to a file inside the checkout'
             exit 1
           fi
-          bash -- "$script"
+          bash -e -o pipefail -- "$script"
 
   build:
     needs: [pre-build]

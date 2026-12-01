@@ -39,9 +39,11 @@ func TestDockerCIPreBuildScript(t *testing.T) {
 		t.Fatal(err)
 	}
 	for path, body := range map[string]string{
-		"workspace/check image.sh": `printf 'checked image'`,
-		"workspace/fail.sh":        `exit 17`,
-		"outside.sh":               `printf 'escaped checkout'`,
+		"workspace/check image.sh":   `printf 'checked image'`,
+		"workspace/fail.sh":          `exit 17`,
+		"workspace/command-fails.sh": "false\nprintf 'masked failure'",
+		"workspace/pipe-fails.sh":    "false | true\nprintf 'masked failure'",
+		"outside.sh":                 `printf 'escaped checkout'`,
 	} {
 		if err := os.WriteFile(filepath.Join(root, path), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
@@ -57,6 +59,8 @@ func TestDockerCIPreBuildScript(t *testing.T) {
 	}{
 		{"workspace script", "check image.sh", "checked image", 0},
 		{"manifest failure", "fail.sh", "", 17},
+		{"failed command before success", "command-fails.sh", "", 1},
+		{"failed pipeline before success", "pipe-fails.sh", "", 1},
 		{"missing script", "missing.sh", "must resolve to a file inside the checkout", 1},
 		{"parent traversal", "../outside.sh", "must resolve to a file inside the checkout", 1},
 		{"symlink escape", "outside-link.sh", "must resolve to a file inside the checkout", 1},
