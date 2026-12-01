@@ -1,0 +1,79 @@
+name: Run Go NilAway
+description: Install a native NilAway binary and check configured Go packages.
+inputs:
+  version:
+    description: NilAway version or commit.
+    default: ad240b12fb4c370017eb413f0388c71f3be8722c
+  install-with-local-toolchain:
+    description: Disable automatic Go toolchain selection when installing NilAway.
+    default: 'false'
+  working-directory:
+    description: Go module directory relative to the repository root.
+    default: '.'
+  additional-working-directories:
+    description: Additional module directories relative to the primary module, one per line.
+    default: ''
+  include-pkgs:
+    description: Comma-separated package prefixes to include.
+    default: ''
+  exclude-pkgs:
+    description: Comma-separated package prefixes to exclude.
+    default: ''
+  exclude-file-docstrings:
+    description: NilAway file-docstring exclusion pattern.
+    default: ''
+  architecture:
+    description: Optional analysis GOARCH; installation always uses the host architecture.
+    default: ''
+  tags:
+    description: Build tags selecting the supported Go source files.
+    default: ''
+  cgo-enabled:
+    description: Optional analysis CGO_ENABLED value.
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Install NilAway
+      id: install
+      if: ${{ !cancelled() }}
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        GOARCH: ''
+        NILAWAY_VERSION: ${{ inputs.version }}
+        INSTALL_WITH_LOCAL_TOOLCHAIN: ${{ inputs.install-with-local-toolchain }}
+      run: |
+        _host_arch="$(go env GOHOSTARCH)"
+        if [ "$INSTALL_WITH_LOCAL_TOOLCHAIN" = true ]; then
+          GOARCH="$_host_arch" GOTOOLCHAIN=local go install "go.uber.org/nilaway/cmd/nilaway@${NILAWAY_VERSION}"
+        else
+          GOARCH="$_host_arch" go install "go.uber.org/nilaway/cmd/nilaway@${NILAWAY_VERSION}"
+        fi
+    - name: Run NilAway
+      if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        INCLUDE_PKGS: ${{ inputs.include-pkgs }}
+        EXCLUDE_PKGS: ${{ inputs.exclude-pkgs }}
+        EXCLUDE_FILE_DOCSTRINGS: ${{ inputs.exclude-file-docstrings }}
+        ADDITIONAL_WORKING_DIRECTORIES: ${{ inputs.additional-working-directories }}
+        GOARCH: ${{ inputs.architecture }}
+        CGO_ENABLED: ${{ inputs.cgo-enabled == 'true' && '1' || inputs.cgo-enabled == 'false' && '0' || inputs.cgo-enabled }}
+        BUILD_TAGS: ${{ inputs.tags }}
+      run: |
+        _args=()
+        # singlechecker's -tags flag is inert; package loading honors GOFLAGS.
+        if [ -n "$BUILD_TAGS" ]; then
+          _tags="${BUILD_TAGS//[[:space:]]/,}"
+          export GOFLAGS="${GOFLAGS:+$GOFLAGS }-tags=$_tags"
+        fi
+        if [ -n "$EXCLUDE_PKGS" ]; then _args+=(-exclude-pkgs "$EXCLUDE_PKGS"); fi
+        if [ -n "$INCLUDE_PKGS" ]; then _args+=(-include-pkgs "$INCLUDE_PKGS"); fi
+        if [ -n "$EXCLUDE_FILE_DOCSTRINGS" ]; then _args+=(-exclude-file-docstrings "$EXCLUDE_FILE_DOCSTRINGS"); fi
+        nilaway "${_args[@]}" ./...
+        while IFS= read -r _directory; do
+          [ -z "$_directory" ] && continue
+          (cd "$_directory" && nilaway "${_args[@]}" ./...)
+        done <<< "$ADDITIONAL_WORKING_DIRECTORIES"

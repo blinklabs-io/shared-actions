@@ -41,7 +41,7 @@ func TestMacOSSigningSetup(t *testing.T) {
 			dir := t.TempDir()
 			write := func(name, content string) {
 				t.Helper()
-				if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0755); err != nil {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o755); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -81,7 +81,7 @@ else
 fi
 `)
 			outputFile := filepath.Join(dir, "output")
-			if err := os.WriteFile(outputFile, nil, 0600); err != nil {
+			if err := os.WriteFile(outputFile, nil, 0o600); err != nil {
 				t.Fatal(err)
 			}
 			log := filepath.Join(dir, "calls")
@@ -197,12 +197,12 @@ func TestMacOSSigningCleanupRejectsUnsafePaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	nested := filepath.Join(root, "macos-signing.nested")
-	if err := os.MkdirAll(nested, 0700); err != nil {
+	if err := os.MkdirAll(nested, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	security := filepath.Join(root, "security")
 	log := filepath.Join(root, "security-called")
-	if err := os.WriteFile(security, []byte("#!/bin/sh\ntouch \"$TEST_LOG\"\n"), 0755); err != nil {
+	if err := os.WriteFile(security, []byte("#!/bin/sh\ntouch \"$TEST_LOG\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	for _, path := range []string{
@@ -230,12 +230,12 @@ func TestMacOSSigningCleanupContinuesAfterRestoreFailure(t *testing.T) {
 	}
 	root := t.TempDir()
 	dir := filepath.Join(root, "macos-signing.fixture")
-	if err := os.Mkdir(dir, 0700); err != nil {
+	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	files := map[string]string{"signing.keychain-db": "keychain", "search-list.json": "[\"/tmp/original\"]", "original-keychain": "/tmp/original"}
 	for name, content := range files {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -245,7 +245,7 @@ printf '%s\n' "$*" >> "$TEST_LOG"
 if [ "$1" = list-keychains ]; then exit 7; fi
 if [ "$1" = delete-keychain ]; then rm -f "$2"; fi
 `
-	if err := os.WriteFile(security, []byte(stub), 0755); err != nil {
+	if err := os.WriteFile(security, []byte(stub), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	log := filepath.Join(root, "calls")
@@ -268,7 +268,7 @@ if [ "$1" = delete-keychain ]; then rm -f "$2"; fi
 	if _, err := os.Stat(filepath.Join(dir, "search-list.json")); err != nil {
 		t.Fatalf("recovery data missing: %v", err)
 	}
-	if err := os.WriteFile(security, []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
+	if err := os.WriteFile(security, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	retry := exec.CommandContext(t.Context(), "bash", cleanup)

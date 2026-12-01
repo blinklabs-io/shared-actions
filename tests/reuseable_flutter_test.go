@@ -28,10 +28,10 @@ func flutterSteps(t *testing.T) []struct{ Name, Run string } {
 func TestFlutterJavaSelectionBeforeAPKBuild(t *testing.T) {
 	dir := t.TempDir()
 	jdk := filepath.Join(dir, "Java 17")
-	if err := os.MkdirAll(filepath.Join(jdk, "bin"), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Join(jdk, "bin"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(jdk, "bin", "java"), []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
+	if err := os.WriteFile(filepath.Join(jdk, "bin", "java"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	stub := `#!/bin/sh
@@ -42,7 +42,7 @@ build) test -f "$JDK_STATE" || { echo 'Gradle rejected the default runner JDK' >
 *) exit 1 ;;
 esac
 `
-	if err := os.WriteFile(filepath.Join(dir, "flutter"), []byte(stub), 0755); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "flutter"), []byte(stub), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	built := false

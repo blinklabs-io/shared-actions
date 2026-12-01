@@ -1,0 +1,48 @@
+name: Check Go vulnerabilities
+description: Install a native govulncheck binary and check reachable known vulnerabilities in a Go module.
+inputs:
+  version:
+    description: Version of golang.org/x/vuln to install.
+    default: v1.7.0
+  working-directory:
+    description: Go module directory relative to the repository root.
+    default: '.'
+  architecture:
+    description: Optional target GOARCH for analysis; installation uses the host architecture.
+    default: ''
+  tags:
+    description: Build tags selecting the supported Go source files.
+    default: ''
+  command:
+    description: Optional caller-owned command replacing the standard scanner invocation.
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Install govulncheck
+      id: install
+      if: ${{ !cancelled() }}
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        GOVULNCHECK_VERSION: ${{ inputs.version }}
+        CUSTOM_COMMAND: ${{ inputs.command }}
+      run: |
+        if [[ "$CUSTOM_COMMAND" == *[![:space:]]* ]]; then exit 0; fi
+        GOARCH="$(go env GOHOSTARCH)" go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
+    - name: Run govulncheck
+      if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        GOARCH: ${{ inputs.architecture }}
+        BUILD_TAGS: ${{ inputs.tags }}
+        CUSTOM_COMMAND: ${{ inputs.command }}
+      run: |
+        if [[ "$CUSTOM_COMMAND" == *[![:space:]]* ]]; then
+          bash -c "$CUSTOM_COMMAND"
+          exit
+        fi
+        _args=()
+        if [ -n "$BUILD_TAGS" ]; then _args+=(-tags "$BUILD_TAGS"); fi
+        govulncheck "${_args[@]}" ./...

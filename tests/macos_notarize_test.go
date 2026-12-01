@@ -33,7 +33,7 @@ func TestMacOSNotarization(t *testing.T) {
 			dir := t.TempDir()
 			write := func(name, content string) {
 				t.Helper()
-				if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0755); err != nil {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o755); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -66,7 +66,7 @@ print(result["status"], end="")
 				extension = tc.format
 			}
 			artifact := filepath.Join(dir, "artifact with space."+extension)
-			if err := os.WriteFile(artifact, []byte("artifact"), 0600); err != nil {
+			if err := os.WriteFile(artifact, []byte("artifact"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			log := filepath.Join(dir, "calls")

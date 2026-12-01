@@ -1,0 +1,716 @@
+name: Common Go CI
+
+on:
+  workflow_call:
+    inputs:
+      go-versions:
+        description: "JSON array of Go versions to test against."
+        type: string
+        required: false
+        default: "[\"1.26.x\",\"1.27.x\"]"
+      platforms:
+        description: "JSON array of runner platforms to test on (e.g. '[\"ubuntu-26.04\",\"windows-latest\"]')."
+        type: string
+        required: false
+        default: "[\"ubuntu-26.04\"]"
+      go-arches:
+        description: "JSON array of Go architectures to test against (e.g. '[\"amd64\",\"386\"]')."
+        type: string
+        required: false
+        default: "[\"\"]"
+      test-flags:
+        description: "Extra flags to pass to `go test` (e.g. \"-race\")."
+        type: string
+        required: false
+        default: ""
+      test-tags:
+        description: "Comma- or space-separated build tags passed as `-tags` to `go build`, `go vet`, the cross-build job and every `go test` invocation."
+        type: string
+        required: false
+        default: ""
+      test-ldflags:
+        description: "Value for `-ldflags` on every `go test` invocation, including nested modules (e.g. \"-s -w\"). Kept apart from test-flags because that input is split on whitespace, which cannot carry a quoted value."
+        type: string
+        required: false
+        default: ""
+      test-packages:
+        description: "Package pattern(s) passed to `go test` (e.g. \"./...\"). Used on all platforms unless overridden per-OS."
+        type: string
+        required: false
+        default: "./..."
+      windows-test-packages:
+        description: "Package pattern(s) passed to `go test` on Windows runners. Empty falls back to test-packages."
+        type: string
+        required: false
+        default: ""
+      test-env:
+        description: "Extra environment variables exported before `go test`, one KEY=VALUE per line."
+        type: string
+        required: false
+        default: ""
+      build-packages:
+        description: "Package pattern(s) passed to `go build`. Empty falls back to test-packages."
+        type: string
+        required: false
+        default: ""
+      build-flags:
+        description: "Extra flags to pass to `go build` when run-build is enabled (e.g. \"-trimpath\")."
+        type: string
+        required: false
+        default: ""
+      extra-test-packages:
+        description: "Optional package pattern(s) for a second `go test` invocation."
+        type: string
+        required: false
+        default: ""
+      extra-test-flags:
+        description: "Flags for the second `go test` invocation."
+        type: string
+        required: false
+        default: ""
+      pre-test-command:
+        description: "Optional shell command run before `go test` (Linux runners only, e.g. \"make build\"). Empty skips it."
+        type: string
+        required: false
+        default: ""
+      system-dependencies:
+        description: "Space-separated apt packages to install before testing (Linux runners only). Empty skips installation."
+        type: string
+        required: false
+        default: ""
+      services:
+        description: "JSON object of job service containers, keyed by service name."
+        type: string
+        required: false
+        default: "{}"
+      submodules:
+        description: "Check out git submodules (passed to actions/checkout submodules)."
+        type: boolean
+        required: false
+        default: false
+      setup-go-cache:
+        description: "Enable module/build cache in actions/setup-go."
+        type: boolean
+        required: false
+        default: true
+      timeout-minutes:
+        description: "Job backstop against a wedged runner. Set well above the slowest legitimate run, and use -timeout in test-flags to name a stuck test."
+        type: number
+        required: false
+        default: 360
+      check-mod-tidy:
+        description: "Run `go mod tidy` and fail if it changes go.mod or go.sum."
+        type: boolean
+        required: false
+        default: true
+      cross-build-targets:
+        description: "JSON array of GOOS/GOARCH objects for a separate cross-build job."
+        type: string
+        required: false
+        default: "[]"
+      cross-build-go-version:
+        description: Go toolchain version for cross-compilation.
+        type: string
+        required: false
+        default: "1.26.x"
+      run-buf-checks:
+        description: "Run Buf formatting and lint checks in the Go test job."
+        type: boolean
+        required: false
+        default: false
+      verify-buf-generated:
+        description: "Run buf generate and go mod tidy, then fail if generated files or module files changed."
+        type: boolean
+        required: false
+        default: false
+      forbidden-go-imports:
+        description: "Newline-separated Go regular expressions forbidden in .go files."
+        type: string
+        required: false
+        default: ""
+      nilaway-include-pkgs:
+        description: "Package prefix passed to NilAway -include-pkgs."
+        type: string
+        required: false
+        default: ""
+      nilaway-exclude-pkgs:
+        description: "Comma-separated package prefixes passed to NilAway -exclude-pkgs."
+        type: string
+        required: false
+        default: ""
+      nilaway-exclude-file-docstrings:
+        description: "Value passed to NilAway -exclude-file-docstrings."
+        type: string
+        required: false
+        default: ""
+      nilaway-cgo-enabled:
+        description: "Force CGO on for NilAway analysis; otherwise use the Go default."
+        type: boolean
+        required: false
+        default: false
+      golangci-cgo-enabled:
+        description: "Force CGO on for lint analysis; otherwise use the Go default."
+        type: boolean
+        required: false
+        default: false
+      golangci-extra-args:
+        description: "Optional arguments for a second golangci-lint invocation."
+        type: string
+        required: false
+        default: ""
+      nilaway-version:
+        description: "Version or commit to install for NilAway."
+        type: string
+        required: false
+        default: "ad240b12fb4c370017eb413f0388c71f3be8722c"
+      golangci-version:
+        description: "golangci-lint version used when run-golangci-lint is true."
+        type: string
+        required: false
+        default: "v2.15.0"
+      upload-coverage:
+        description: "Upload a coverage report to Codecov after tests (Linux runners only). The caller must produce the coverage file via test-flags (e.g. -coverprofile=coverage.out)."
+        type: boolean
+        required: false
+        default: false
+      coverage-file:
+        description: "Path relative to working-directory for the coverage file uploaded to Codecov."
+        type: string
+        required: false
+        default: "coverage.out"
+      module-directories:
+        description: "JSON array of maintained Go module directories; shared by every stage."
+        type: string
+        required: false
+        default: "[\".\"]"
+      analysis-go-version:
+        description: "Compatible Go toolchain used once for quality checks."
+        type: string
+        required: false
+        default: "1.26.x"
+      analysis-platform:
+        description: "Runner for quality checks; Ubuntu labels must be versioned."
+        type: string
+        required: false
+        default: "ubuntu-26.04"
+      race-go-version:
+        description: "Go toolchain used for the independent Linux race pass."
+        type: string
+        required: false
+        default: "1.27.x"
+      race-platform:
+        description: "Versioned Linux runner for race tests."
+        type: string
+        required: false
+        default: "ubuntu-26.04"
+      preparation-directory:
+        description: "Repository-relative directory for preparation shared by the module stages."
+        type: string
+        required: false
+        default: "."
+      max-parallel:
+        description: "Maximum concurrent jobs in each module or test matrix."
+        type: number
+        required: false
+        default: 2
+      go-versions-reason:
+        description: "Explanation when a caller selects fewer than the two standard Go versions."
+        type: string
+        required: false
+        default: ""
+      race-enabled:
+        description: "Run the common race pass; disabling it requires race-reason."
+        type: boolean
+        required: false
+        default: true
+      race-reason:
+        description: "Explanation for a target that cannot run the Go race detector."
+        type: string
+        required: false
+        default: ""
+
+      verify-modules:
+        description: "Verify downloaded dependency archives and module-cache contents before compilation."
+        type: boolean
+        required: false
+        default: true
+
+      run-vet:
+        description: "Run the complete Go vet checks in the baseline gate."
+        type: boolean
+        required: false
+        default: true
+
+      run-golangci-lint:
+        description: "Run repository-configured static analysis in the baseline gate."
+        type: boolean
+        required: false
+        default: true
+
+      check-format:
+        description: "Reject formatter differences before starting compilation or service containers."
+        type: boolean
+        required: false
+        default: true
+
+      run-nilaway:
+        description: "Run deeper nil-flow analysis after the baseline passes."
+        type: boolean
+        required: false
+        default: true
+
+      run-govulncheck:
+        description: "Check reachable known Go vulnerabilities after the baseline passes."
+        type: boolean
+        required: false
+        default: true
+
+      govulncheck-version:
+        description: "Version of the Go vulnerability scanner."
+        type: string
+        required: false
+        default: "v1.7.0"
+
+      run-build:
+        description: "Explicitly validate a binary build after the baseline; targets or build flags also enable it."
+        type: boolean
+        required: false
+        default: false
+
+      build-reason:
+        description: "Reason for an explicit build without distinct target packages or build flags."
+        type: string
+        required: false
+        default: ""
+
+      baseline-exception-reason:
+        description: "Reviewed reason when disabling a standard quality check."
+        type: string
+        required: false
+        default: ""
+
+      nilaway-additional-working-directories:
+        description: "Additional analysis-only modules relative to each primary module."
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-26.04
+    outputs:
+      test-matrix: ${{ steps.matrix.outputs.test-matrix }}
+      has-tests: ${{ steps.matrix.outputs.has-tests }}
+      test-flags: ${{ steps.matrix.outputs.test-flags }}
+    steps:
+      - name: Validate common Go matrices
+        id: matrix
+        shell: bash
+        env:
+          MODULES: ${{ inputs.module-directories }}
+          VERSIONS: ${{ inputs.go-versions }}
+          PLATFORMS: ${{ inputs.platforms }}
+          ARCHES: ${{ inputs.go-arches }}
+          ANALYSIS_PLATFORM: ${{ inputs.analysis-platform }}
+          RACE_PLATFORM: ${{ inputs.race-platform }}
+          ANALYSIS_VERSION: ${{ inputs.analysis-go-version }}
+          RACE_VERSION: ${{ inputs.race-go-version }}
+          MATRIX_REASON: ${{ inputs.go-versions-reason }}
+          RACE_ENABLED: ${{ inputs.race-enabled }}
+          RACE_REASON: ${{ inputs.race-reason }}
+          PREPARATION_DIRECTORY: ${{ inputs.preparation-directory }}
+          SERVICES: ${{ inputs.services }}
+          CROSS_TARGETS: ${{ inputs.cross-build-targets }}
+          MAX_PARALLEL: ${{ inputs.max-parallel }}
+          TIMEOUT: ${{ inputs.timeout-minutes }}
+          BASELINE_CHECKS: ${{ format('[{0},{1},{2},{3},{4},{5},{6}]', inputs.verify-modules, inputs.run-vet, inputs.run-golangci-lint, inputs.check-format, inputs.check-mod-tidy, inputs.run-nilaway, inputs.run-govulncheck) }}
+          EXCEPTION_REASON: ${{ inputs.baseline-exception-reason }}
+          TEST_FLAGS: ${{ inputs.test-flags }}
+          RUN_BUILD: ${{ inputs.run-build }}
+          BUILD_PACKAGES: ${{ inputs.build-packages }}
+          BUILD_FLAGS: ${{ inputs.build-flags }}
+          BUILD_REASON: ${{ inputs.build-reason }}
+        run: |
+          set -euo pipefail
+          jq -en --argjson modules "$MODULES" --argjson versions "$VERSIONS" \
+            --argjson platforms "$PLATFORMS" --argjson arches "$ARCHES" \
+            --argjson services "$SERVICES" --argjson targets "$CROSS_TARGETS" \
+            --argjson parallel "$MAX_PARALLEL" --argjson timeout "$TIMEOUT" \
+            --arg analysis "$ANALYSIS_PLATFORM" --arg race "$RACE_PLATFORM" \
+            --arg analysisVersion "$ANALYSIS_VERSION" --arg raceVersion "$RACE_VERSION" \
+            --arg matrixReason "$MATRIX_REASON" --arg raceEnabled "$RACE_ENABLED" \
+            --arg raceReason "$RACE_REASON" --arg preparation "$PREPARATION_DIRECTORY" '
+            def directory:
+              type == "string" and
+              (. == "." or (split("/") | all(. != "" and . != "." and . != ".." and . != ".git"
+                and test("^[A-Za-z0-9_.-]+$") and (startswith("-") | not))));
+            def version: type == "string" and test("^[0-9]+\\.[0-9]+(\\.(x|[0-9]+))?$");
+            def runner:
+              type == "string" and
+              (if startswith("ubuntu-") then test("^ubuntu-[0-9]{2}\\.[0-9]{2}(-arm)?$")
+               else test("^(windows|macos)-[A-Za-z0-9_.-]+$") end);
+            def array: type == "array" and length > 0 and length <= 16 and length == (unique | length);
+            ($modules | array and all(directory)) and ($preparation | directory) and
+            ($versions | array and all(version)) and ($platforms | array and all(runner)) and
+            ($arches | array and all(type == "string" and test("^[A-Za-z0-9_]*$"))) and
+            ($analysis | runner) and ($analysisVersion | version) and
+            (($versions | length) >= 2 or ($matrixReason | test("\\S"))) and
+            (if $raceEnabled == "true" then
+               ($race | runner and startswith("ubuntu-")) and ($versions | index($raceVersion) != null)
+             else ($raceReason | test("\\S")) end) and
+            ($services | type == "object") and ($targets | type == "array") and
+            ($parallel >= 1 and $parallel <= 16 and $parallel == ($parallel | floor)) and
+            ($timeout >= 1 and $timeout <= 360) and
+            (($modules | length) * ($versions | length) * ($platforms | length) * ($arches | length) <= 128)
+          ' >/dev/null || { echo '::error::Invalid Go CI matrices, runner labels or unexplained coverage reduction.' >&2; exit 1; }
+          if jq -e 'length > 0' <<< "$SERVICES" >/dev/null; then
+            jq -en --argjson platforms "$PLATFORMS" --arg analysis "$ANALYSIS_PLATFORM" \
+              '($platforms | all(startswith("ubuntu-"))) and ($analysis | startswith("ubuntu-"))' >/dev/null || {
+              echo '::error::Service containers require Linux test and analysis runners.' >&2
+              exit 1
+            }
+          fi
+          jq -en --argjson platforms "$PLATFORMS" --argjson versions "$VERSIONS" \
+            --arg platform "$ANALYSIS_PLATFORM" --arg version "$ANALYSIS_VERSION" \
+            --argjson checks "$BASELINE_CHECKS" --arg reason "$EXCEPTION_REASON" '
+            ($platform | startswith("ubuntu-")) and ($platforms | index($platform) != null) and
+            ($versions | index($version) != null) and
+            (($checks | all(. == true)) or ($reason | test("\\S")))
+          ' >/dev/null || { echo '::error::The Linux baseline must be in the test matrix; reducing quality checks requires an explanation.' >&2; exit 1; }
+          _matrix="$(jq -cn --argjson versions "$VERSIONS" --argjson platforms "$PLATFORMS" \
+            --argjson arches "$ARCHES" --arg version "$ANALYSIS_VERSION" --arg platform "$ANALYSIS_PLATFORM" '
+            {include: [$versions[] as $v | $platforms[] as $p | $arches[] as $a |
+              select([$v,$p] != [$version,$platform]) |
+              {"go-version":$v,"platform":$p,"go-arch":$a}]}
+          ')"
+          echo "test-matrix=$_matrix" >> "$GITHUB_OUTPUT"
+          echo "has-tests=$(jq '.include | length > 0' <<< "$_matrix")" >> "$GITHUB_OUTPUT"
+          if [ "$RUN_BUILD" = true ] && [ -z "$BUILD_PACKAGES$BUILD_FLAGS" ] && [[ ! "$BUILD_REASON" =~ [^[:space:]] ]]; then
+            echo '::error::An explicit build without distinct targets or flags requires build-reason.' >&2
+            exit 1
+          fi
+          _normal_flags=()
+          if [ -n "$TEST_FLAGS" ]; then
+            read -r -a _flags <<< "$TEST_FLAGS"
+            for _flag in "${_flags[@]}"; do
+              case "$_flag" in
+                -race|--race|-race=*|--race=*) ;;
+                *) _normal_flags+=("$_flag") ;;
+              esac
+            done
+          fi
+          echo "test-flags=${_normal_flags[*]-}" >> "$GITHUB_OUTPUT"
+
+  preflight:
+    name: Fast checks (${{ matrix.module }})
+    needs: validate
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ inputs.max-parallel }}
+      matrix:
+        module: ${{ fromJSON(inputs.module-directories) }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    defaults:
+      run:
+        working-directory: ${{ matrix.module }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: ${{ inputs.submodules }}
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: ${{ inputs.analysis-go-version }}
+          cache: ${{ inputs.setup-go-cache }}
+          cache-dependency-path: |
+            ${{ matrix.module }}/go.mod
+            ${{ matrix.module }}/go.sum
+      - name: Install formatter
+        if: inputs.check-format
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: ${{ inputs.golangci-version }}
+          working-directory: ${{ matrix.module }}
+          install-only: true
+      - name: Check formatting
+        if: inputs.check-format
+        uses: $/go-format
+        with:
+          working-directory: ${{ matrix.module }}
+      - name: Verify module integrity
+        if: inputs.verify-modules
+        run: |
+          go mod download
+          go mod verify
+
+  baseline:
+    name: Baseline (${{ matrix.module }})
+    needs: [validate, preflight]
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ inputs.max-parallel }}
+      matrix:
+        module: ${{ fromJSON(inputs.module-directories) }}
+    uses: ./.github/workflows/reuseable-go-test.yml
+    with:
+      working-directory: ${{ matrix.module }}
+      max-parallel: ${{ format('{0}', inputs.max-parallel) }}
+      prepare-before-build: true
+      submodules: ${{ inputs.submodules }}
+      setup-go-cache: ${{ inputs.setup-go-cache }}
+      system-dependencies: ${{ inputs.system-dependencies }}
+      services: ${{ inputs.services }}
+      pre-test-command: ${{ inputs.pre-test-command }}
+      preparation-directory: ${{ inputs.preparation-directory }}
+      timeout-minutes: ${{ inputs.timeout-minutes }}
+      test-env: ${{ inputs.test-env }}
+      test-tags: ${{ inputs.test-tags }}
+      test-ldflags: ${{ inputs.test-ldflags }}
+      test-packages: ${{ inputs.test-packages }}
+      run-tests: true
+      run-build: false
+      run-vet: ${{ inputs.run-vet }}
+      check-mod-tidy: ${{ inputs.check-mod-tidy }}
+      verify-modules: false
+      run-golangci-lint: ${{ inputs.run-golangci-lint }}
+      run-nilaway: false
+      run-race-test: false
+      go-versions: ${{ format('["{0}"]', inputs.analysis-go-version) }}
+      platforms: ${{ format('["{0}"]', inputs.analysis-platform) }}
+      go-arches: ${{ inputs.go-arches }}
+      test-flags: ${{ needs.validate.outputs.test-flags }}
+      windows-test-packages: ${{ inputs.windows-test-packages }}
+      golangci-version: ${{ inputs.golangci-version }}
+      golangci-cgo-enabled: ${{ inputs.golangci-cgo-enabled && '1' || '' }}
+      golangci-extra-args: ${{ inputs.golangci-extra-args }}
+      run-buf-checks: ${{ inputs.run-buf-checks }}
+      verify-buf-generated: ${{ inputs.verify-buf-generated }}
+      forbidden-go-imports: ${{ inputs.forbidden-go-imports }}
+      upload-coverage: ${{ inputs.upload-coverage }}
+      coverage-file: ${{ inputs.coverage-file }}
+
+  tests:
+    name: Remaining tests (${{ matrix.module }})
+    needs: [validate, baseline]
+    if: needs.validate.outputs.has-tests == 'true'
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ inputs.max-parallel }}
+      matrix:
+        module: ${{ fromJSON(inputs.module-directories) }}
+    uses: ./.github/workflows/reuseable-go-test.yml
+    with:
+      working-directory: ${{ matrix.module }}
+      max-parallel: ${{ format('{0}', inputs.max-parallel) }}
+      prepare-before-build: true
+      submodules: ${{ inputs.submodules }}
+      setup-go-cache: ${{ inputs.setup-go-cache }}
+      system-dependencies: ${{ inputs.system-dependencies }}
+      services: ${{ inputs.services }}
+      pre-test-command: ${{ inputs.pre-test-command }}
+      preparation-directory: ${{ inputs.preparation-directory }}
+      timeout-minutes: ${{ inputs.timeout-minutes }}
+      test-env: ${{ inputs.test-env }}
+      test-tags: ${{ inputs.test-tags }}
+      test-ldflags: ${{ inputs.test-ldflags }}
+      test-packages: ${{ inputs.test-packages }}
+      run-tests: true
+      run-build: false
+      run-vet: false
+      verify-modules: false
+      run-golangci-lint: false
+      run-nilaway: false
+      run-race-test: false
+      test-matrix: ${{ needs.validate.outputs.test-matrix }}
+      test-flags: ${{ needs.validate.outputs.test-flags }}
+      windows-test-packages: ${{ inputs.windows-test-packages }}
+
+  analysis:
+    name: Deeper analysis (${{ matrix.module }})
+    needs: baseline
+    if: inputs.run-nilaway || inputs.run-govulncheck
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ inputs.max-parallel }}
+      matrix:
+        module: ${{ fromJSON(inputs.module-directories) }}
+    uses: ./.github/workflows/reuseable-go-test.yml
+    with:
+      working-directory: ${{ matrix.module }}
+      max-parallel: ${{ format('{0}', inputs.max-parallel) }}
+      prepare-before-build: true
+      submodules: ${{ inputs.submodules }}
+      setup-go-cache: ${{ inputs.setup-go-cache }}
+      system-dependencies: ${{ inputs.system-dependencies }}
+      services: ${{ inputs.services }}
+      pre-test-command: ${{ inputs.pre-test-command }}
+      preparation-directory: ${{ inputs.preparation-directory }}
+      timeout-minutes: ${{ inputs.timeout-minutes }}
+      test-env: ${{ inputs.test-env }}
+      test-tags: ${{ inputs.test-tags }}
+      test-ldflags: ${{ inputs.test-ldflags }}
+      test-packages: ${{ inputs.test-packages }}
+      run-tests: false
+      run-build: false
+      run-vet: false
+      verify-modules: false
+      run-golangci-lint: false
+      run-nilaway: ${{ inputs.run-nilaway }}
+      run-race-test: false
+      go-versions: ${{ format('["{0}"]', inputs.analysis-go-version) }}
+      platforms: ${{ format('["{0}"]', inputs.analysis-platform) }}
+      go-arches: ${{ inputs.go-arches }}
+      nilaway-version: ${{ inputs.nilaway-version }}
+      nilaway-cgo-enabled: ${{ inputs.nilaway-cgo-enabled && '1' || '' }}
+      nilaway-include-pkgs: ${{ inputs.nilaway-include-pkgs }}
+      nilaway-exclude-pkgs: ${{ inputs.nilaway-exclude-pkgs }}
+      nilaway-exclude-file-docstrings: ${{ inputs.nilaway-exclude-file-docstrings }}
+      nilaway-additional-working-directories: ${{ inputs.nilaway-additional-working-directories }}
+      run-govulncheck: ${{ inputs.run-govulncheck }}
+      govulncheck-version: ${{ inputs.govulncheck-version }}
+      nilaway-go-version: ${{ inputs.analysis-go-version }}
+
+  race:
+    name: Race (${{ matrix.module }})
+    needs: baseline
+    if: inputs.race-enabled
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ inputs.max-parallel }}
+      matrix:
+        module: ${{ fromJSON(inputs.module-directories) }}
+    uses: ./.github/workflows/reuseable-go-test.yml
+    with:
+      working-directory: ${{ matrix.module }}
+      max-parallel: ${{ format('{0}', inputs.max-parallel) }}
+      prepare-before-build: true
+      submodules: ${{ inputs.submodules }}
+      setup-go-cache: ${{ inputs.setup-go-cache }}
+      system-dependencies: ${{ inputs.system-dependencies }}
+      services: ${{ inputs.services }}
+      pre-test-command: ${{ inputs.pre-test-command }}
+      preparation-directory: ${{ inputs.preparation-directory }}
+      timeout-minutes: ${{ inputs.timeout-minutes }}
+      test-env: ${{ inputs.test-env }}
+      test-tags: ${{ inputs.test-tags }}
+      test-ldflags: ${{ inputs.test-ldflags }}
+      test-packages: ${{ inputs.test-packages }}
+      run-tests: false
+      run-build: false
+      run-vet: false
+      verify-modules: false
+      run-golangci-lint: false
+      run-nilaway: false
+      run-race-test: true
+      go-versions: ${{ format('["{0}"]', inputs.race-go-version) }}
+      platforms: ${{ format('["{0}"]', inputs.race-platform) }}
+      test-flags: ${{ inputs.test-flags }}
+
+  integration:
+    name: Additional suites (${{ matrix.module }})
+    needs: baseline
+    if: inputs.extra-test-packages != ''
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ inputs.max-parallel }}
+      matrix:
+        module: ${{ fromJSON(inputs.module-directories) }}
+    uses: ./.github/workflows/reuseable-go-test.yml
+    with:
+      working-directory: ${{ matrix.module }}
+      max-parallel: ${{ format('{0}', inputs.max-parallel) }}
+      prepare-before-build: true
+      submodules: ${{ inputs.submodules }}
+      setup-go-cache: ${{ inputs.setup-go-cache }}
+      system-dependencies: ${{ inputs.system-dependencies }}
+      services: ${{ inputs.services }}
+      pre-test-command: ${{ inputs.pre-test-command }}
+      preparation-directory: ${{ inputs.preparation-directory }}
+      timeout-minutes: ${{ inputs.timeout-minutes }}
+      test-env: ${{ inputs.test-env }}
+      test-tags: ${{ inputs.test-tags }}
+      test-ldflags: ${{ inputs.test-ldflags }}
+      test-packages: ${{ inputs.extra-test-packages }}
+      run-tests: true
+      run-build: false
+      run-vet: false
+      verify-modules: false
+      run-golangci-lint: false
+      run-nilaway: false
+      run-race-test: false
+      go-versions: ${{ inputs.go-versions }}
+      platforms: ${{ inputs.platforms }}
+      go-arches: ${{ inputs.go-arches }}
+      test-flags: ${{ inputs.extra-test-flags }}
+
+  build:
+    name: Binary builds (${{ matrix.module }})
+    needs: baseline
+    if: inputs.run-build || inputs.build-packages != '' || inputs.build-flags != '' || inputs.cross-build-targets != '[]'
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ inputs.max-parallel }}
+      matrix:
+        module: ${{ fromJSON(inputs.module-directories) }}
+    uses: ./.github/workflows/reuseable-go-test.yml
+    with:
+      working-directory: ${{ matrix.module }}
+      max-parallel: ${{ format('{0}', inputs.max-parallel) }}
+      prepare-before-build: true
+      submodules: ${{ inputs.submodules }}
+      setup-go-cache: ${{ inputs.setup-go-cache }}
+      system-dependencies: ${{ inputs.system-dependencies }}
+      services: ${{ inputs.services }}
+      pre-test-command: ${{ inputs.pre-test-command }}
+      preparation-directory: ${{ inputs.preparation-directory }}
+      timeout-minutes: ${{ inputs.timeout-minutes }}
+      test-env: ${{ inputs.test-env }}
+      test-tags: ${{ inputs.test-tags }}
+      test-ldflags: ${{ inputs.test-ldflags }}
+      test-packages: ${{ inputs.test-packages }}
+      run-tests: false
+      run-build: ${{ inputs.run-build || inputs.build-packages != '' || inputs.build-flags != '' }}
+      run-vet: false
+      verify-modules: false
+      run-golangci-lint: false
+      run-nilaway: false
+      run-race-test: false
+      go-versions: ${{ format('["{0}"]', inputs.analysis-go-version) }}
+      platforms: ${{ inputs.platforms }}
+      go-arches: ${{ inputs.go-arches }}
+      build-packages: ${{ inputs.build-packages }}
+      build-flags: ${{ inputs.build-flags }}
+      windows-test-packages: ${{ inputs.windows-test-packages }}
+      cross-build-targets: ${{ inputs.cross-build-targets }}
+      cross-build-go-version: ${{ inputs.cross-build-go-version }}
+
+  complete:
+    name: Go CI
+    needs: [validate, preflight, baseline, tests, analysis, race, integration, build]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Require successful gates and enabled stages
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          HAS_TESTS: ${{ needs.validate.outputs.has-tests || 'false' }}
+          ANALYSIS_ENABLED: ${{ inputs.run-nilaway || inputs.run-govulncheck }}
+          RACE_ENABLED: ${{ inputs.race-enabled }}
+          INTEGRATION_ENABLED: ${{ inputs.extra-test-packages != '' }}
+          BUILD_ENABLED: ${{ inputs.run-build || inputs.build-packages != '' || inputs.build-flags != '' || inputs.cross-build-targets != '[]' }}
+        run: |
+          jq -e --argjson tests "$HAS_TESTS" --argjson analysis "$ANALYSIS_ENABLED" \
+            --argjson race "$RACE_ENABLED" --argjson integration "$INTEGRATION_ENABLED" \
+            --argjson build "$BUILD_ENABLED" '
+            (.validate.result == "success" and .preflight.result == "success" and .baseline.result == "success") and
+            all(.[]; .result == "success" or .result == "skipped") and
+            (if $tests then .tests.result == "success" else true end) and
+            (if $analysis then .analysis.result == "success" else true end) and
+            (if $race then .race.result == "success" else true end) and
+            (if $integration then .integration.result == "success" else true end) and
+            (if $build then .build.result == "success" else true end)
+          ' <<< "$RESULTS"

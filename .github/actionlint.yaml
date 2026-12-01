@@ -5,6 +5,18 @@ self-hosted-runner:
 
 # actionlint 1.7.12 does not yet recognize GitHub's self-repository syntax.
 paths:
+  .github/workflows/reuseable-go-ci.yml:
+    ignore:
+      - 'specifying action "\$/go-format" in invalid format because ref is missing'
+  .github/workflows/reuseable-go-test.yml:
+    ignore:
+      - 'specifying action "\$/go-(nilaway|format|vulncheck)" in invalid format because ref is missing'
+  .github/workflows/reuseable-govulncheck.yml:
+    ignore:
+      - 'specifying action "\$/go-vulncheck" in invalid format because ref is missing'
+  .github/workflows/reuseable-nilaway.yml:
+    ignore:
+      - 'specifying action "\$/go-nilaway" in invalid format because ref is missing'
   .github/workflows/test-macos-package.yml:
     ignore:
       - 'specifying action "\$/(macos-package(/build)?|macos-release)" in invalid format because ref is missing'
