@@ -101,7 +101,11 @@ func TestDockerCIPreBuildScript(t *testing.T) {
 }
 
 func TestDockerCIBuildChecksGateOnPreBuild(t *testing.T) {
-	build := loadDockerCIWorkflow(t).Jobs["build"]
+	workflow := loadDockerCIWorkflow(t)
+	if condition := workflow.Jobs["pre-build"].If; condition != "inputs.pre-build-script != ''" {
+		t.Fatalf("pre-build condition = %q, want the job to run only when a script is configured", condition)
+	}
+	build := workflow.Jobs["build"]
 	if len(build.Needs) != 1 || build.Needs[0] != "pre-build" {
 		t.Fatalf("build dependencies = %v, want [pre-build]", build.Needs)
 	}
