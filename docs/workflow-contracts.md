@@ -1,5 +1,14 @@
 # Release and Helm requirements
 
+## Docker PR validation
+
+The [Docker CI workflow](../.github/workflows/reuseable-ci-docker-multiarch.yml)
+builds AMD64 and ARM64 images on native Ubuntu 24.04 runners by default.
+Set `check-dockerfile: true` to run the Dockerfile checks before each build.
+An optional `pre-build-script` names a Bash file inside the checkout. It runs
+once, and both architecture builds require it to pass. Use `max-parallel` to
+limit simultaneous builds. Jobs need only `contents: read` and do not push images.
+
 ## Flutter APK builds
 
 The [Flutter workflow](../.github/workflows/reuseable-flutter.yml) accepts an

@@ -37,6 +37,16 @@ on:
         required: false
         type: boolean
         default: false
+      pre-build-script:
+        description: Workspace-relative Bash script that must pass once before any image build.
+        required: false
+        type: string
+        default: ""
+      max-parallel:
+        description: Maximum number of architecture builds to run concurrently.
+        required: false
+        type: number
+        default: 2
       timeout-minutes:
         description: Job backstop against a wedged runner.
         required: false
@@ -47,11 +57,43 @@ permissions:
   contents: read
 
 jobs:
+  pre-build:
+    if: inputs.pre-build-script != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 https://github.com/actions/checkout/releases/tag/v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run pre-build check
+        shell: bash
+        env:
+          PRE_BUILD_SCRIPT: ${{ inputs.pre-build-script }}
+        run: |
+          workspace=$(realpath "$GITHUB_WORKSPACE")
+          if [[ "$PRE_BUILD_SCRIPT" == /* ]] ||
+             ! script=$(realpath "$workspace/$PRE_BUILD_SCRIPT") ||
+             [[ "$script" != "$workspace/"* || ! -f "$script" ]]; then
+            echo '::error::pre-build-script must resolve to a file inside the checkout'
+            exit 1
+          fi
+          bash -- "$script"
+
   build:
+    needs: [pre-build]
+    if: >-
+      !cancelled() && (needs.pre-build.result == 'success' ||
+      (needs.pre-build.result == 'skipped' && inputs.pre-build-script == ''))
+    permissions:
+      contents: read
     strategy:
+      fail-fast: false
+      max-parallel: ${{ inputs.max-parallel }}
       matrix:
         arch: ${{ fromJson(inputs.architectures) }}
-    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     steps:
       - name: Validate architecture
@@ -99,6 +141,7 @@ jobs:
         with:
           context: .
           push: false
+          platforms: linux/${{ matrix.arch }}
           target: ${{ inputs.build-target }}
           build-args: ${{ inputs.build-args }}
           tags: ${{ steps.meta.outputs.tags }}
