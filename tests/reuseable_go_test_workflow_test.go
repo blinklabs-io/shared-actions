@@ -483,3 +483,26 @@ printf '%s|%s|%s|%s\n' "$module" "$FIXTURE_URL" "${FIXTURE_LITERAL:-unset}" "$*"
 		})
 	}
 }
+
+func TestReusableGoStaticChecksPrecedeNormalTests(t *testing.T) {
+	w := readReusableWorkflow(t, "../.github/workflows/reuseable-go-test.yml")
+	positions := map[string]int{}
+	for i, step := range w.Jobs["go-test"].Steps {
+		positions[step.Name] = i
+	}
+	tests, ok := positions["go-test"]
+	if !ok {
+		t.Fatal("normal test step missing")
+	}
+	for _, name := range []string{"go-vet", "golangci-lint", "Check formatting"} {
+		index, exists := positions[name]
+		if !exists || index >= tests {
+			t.Errorf("%s must gate normal tests, positions: %v", name, positions)
+		}
+	}
+	for _, step := range w.Jobs["go-test"].Steps {
+		if step.Name == "go-test" && (strings.Contains(step.If, "always()") || strings.Contains(step.If, "!cancelled()")) {
+			t.Error("normal tests must honor prior check failures")
+		}
+	}
+}

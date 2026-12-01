@@ -271,13 +271,13 @@ fi
 		t.Fatal(err)
 	}
 	log := filepath.Join(dir, "calls")
-	stub := "#!/bin/sh\nprintf '%s|%s|%s\\n' \"$PWD\" \"$GOARCH\" \"$*\" >> \"$NILAWAY_LOG\"\n"
+	stub := "#!/bin/sh\nprintf '%s|%s|%s|%s\\n' \"$PWD\" \"$GOARCH\" \"$GOFLAGS\" \"$*\" >> \"$NILAWAY_LOG\"\n"
 	if err := os.WriteFile(filepath.Join(dir, "nilaway"), []byte(stub), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.CommandContext(t.Context(), "bash", "-e", "-c", analyze.Run)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "NILAWAY_LOG="+log, "GOARCH=386", "INCLUDE_PKGS=example.com/project", "EXCLUDE_PKGS=example.com/project/generated", "EXCLUDE_FILE_DOCSTRINGS=skip marker", "ADDITIONAL_WORKING_DIRECTORIES=nested")
+	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "NILAWAY_LOG="+log, "GOARCH=386", "BUILD_TAGS=special second", "GOFLAGS=-mod=readonly", "INCLUDE_PKGS=example.com/project", "EXCLUDE_PKGS=example.com/project/generated", "EXCLUDE_FILE_DOCSTRINGS=skip marker", "ADDITIONAL_WORKING_DIRECTORIES=nested")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("shared NilAway operation: %v\n%s", err, out)
 	}
@@ -285,7 +285,7 @@ fi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(calls), dir+"|386|-exclude-pkgs example.com/project/generated -include-pkgs example.com/project -exclude-file-docstrings skip marker ./...") || !strings.Contains(string(calls), filepath.Join(dir, "nested")+"|386|") {
+	if !strings.Contains(string(calls), dir+"|386|-mod=readonly -tags=special,second|-exclude-pkgs example.com/project/generated -include-pkgs example.com/project -exclude-file-docstrings skip marker ./...") || !strings.Contains(string(calls), filepath.Join(dir, "nested")+"|386|-mod=readonly -tags=special,second|") {
 		t.Fatalf("module arguments or architecture lost:\n%s", calls)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "nilaway"), []byte("#!/bin/sh\nexit 42\n"), 0o755); err != nil {

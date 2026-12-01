@@ -31,6 +31,8 @@ jobs:
       - name: Check formatting
         run: test -z "$(gofmt -l tests)"
       - name: Test
+        env:
+          NILAWAY_BEHAVIOR_TEST: 'true'
         run: go test -race ./... -count=1
       - name: Vet
         run: go vet ./...

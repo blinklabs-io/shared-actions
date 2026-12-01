@@ -64,7 +64,11 @@ runs:
         BUILD_TAGS: ${{ inputs.tags }}
       run: |
         _args=()
-        if [ -n "$BUILD_TAGS" ]; then _args+=(-tags "$BUILD_TAGS"); fi
+        # singlechecker's -tags flag is inert; package loading honors GOFLAGS.
+        if [ -n "$BUILD_TAGS" ]; then
+          _tags="${BUILD_TAGS//[[:space:]]/,}"
+          export GOFLAGS="${GOFLAGS:+$GOFLAGS }-tags=$_tags"
+        fi
         if [ -n "$EXCLUDE_PKGS" ]; then _args+=(-exclude-pkgs "$EXCLUDE_PKGS"); fi
         if [ -n "$INCLUDE_PKGS" ]; then _args+=(-include-pkgs "$INCLUDE_PKGS"); fi
         if [ -n "$EXCLUDE_FILE_DOCSTRINGS" ]; then _args+=(-exclude-file-docstrings "$EXCLUDE_FILE_DOCSTRINGS"); fi

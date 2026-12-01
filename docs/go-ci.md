@@ -32,7 +32,8 @@ flowchart TD
   P --> C
 ```
 
-A failed gate prevents later stages from starting. The fast gate does not start
+A failed gate prevents later stages from starting. In the baseline, vet and
+lint run before normal tests; failures prevent those tests from starting. The fast gate does not start
 service containers or compile application binaries. The baseline uses one Go
 version and Linux runner, covering the configured architectures. Its test
 results count toward coverage: the remaining matrix excludes those completed
@@ -102,6 +103,8 @@ Normal test flags cannot enable or disable the dedicated race pass; both
 own instrumentation. `test-tags` selects the supported source for vet, tests,
 lint, NilAway, vulnerability analysis and builds. Vulnerability analysis covers
 all module packages, even when normal tests select a narrower package set.
+NilAway selects tagged source through Go package loading with `GOFLAGS`,
+preserving existing Go flags.
 
 The `go-format`, `go-nilaway` and `go-vulncheck` actions contain the shared
 operations. Standalone entry points remain available for compatible pinned

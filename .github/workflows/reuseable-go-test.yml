@@ -149,7 +149,7 @@ on:
         type: boolean
         default: false
       run-golangci-lint:
-        description: Run golangci-lint in the test job after tests.
+        description: Run golangci-lint before tests so static-analysis failures stop test execution.
         required: false
         type: boolean
         default: false
@@ -430,6 +430,43 @@ jobs:
           if [ "$RUNNER_OS" = Linux ] && [ -n "$PRE_TEST_COMMAND" ]; then
             bash -c "$PRE_TEST_COMMAND"
           fi
+      - name: golangci-lint
+        if: ${{ !cancelled() && (steps.prepare-build.outcome == 'success' || steps.prepare-test.outcome == 'success') && inputs.run-golangci-lint && (inputs.golangci-go-version == '' || matrix.go-version == inputs.golangci-go-version) && (inputs.golangci-platform == '' || matrix.platform == inputs.golangci-platform) }}
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0 https://github.com/golangci/golangci-lint-action/releases/tag/v9.3.0
+        env:
+          CGO_ENABLED: ${{ inputs.golangci-cgo-enabled }}
+          GOARCH: ${{ matrix.go-arch }}
+        with:
+          version: ${{ inputs.golangci-version }}
+          working-directory: ${{ inputs.working-directory }}
+          args: ${{ inputs.test-tags != '' && format('--build-tags="{0}"', inputs.test-tags) || '' }}
+      - name: golangci-lint (additional checks)
+        if: ${{ !cancelled() && (steps.prepare-build.outcome == 'success' || steps.prepare-test.outcome == 'success') && inputs.run-golangci-lint && inputs.golangci-extra-args != '' && (inputs.golangci-go-version == '' || matrix.go-version == inputs.golangci-go-version) && (inputs.golangci-platform == '' || matrix.platform == inputs.golangci-platform) }}
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0 https://github.com/golangci/golangci-lint-action/releases/tag/v9.3.0
+        env:
+          CGO_ENABLED: ${{ inputs.golangci-cgo-enabled }}
+          GOARCH: ${{ matrix.go-arch }}
+        with:
+          version: ${{ inputs.golangci-version }}
+          working-directory: ${{ inputs.working-directory }}
+          args: ${{ inputs.test-tags != '' && format('--build-tags="{0}" {1}', inputs.test-tags, inputs.golangci-extra-args) || inputs.golangci-extra-args }}
+      - name: golangci-lint (additional modules)
+        if: ${{ !cancelled() && (steps.prepare-build.outcome == 'success' || steps.prepare-test.outcome == 'success') && inputs.run-golangci-lint && inputs.golangci-additional-working-directories != '' && (inputs.golangci-go-version == '' || matrix.go-version == inputs.golangci-go-version) && (inputs.golangci-platform == '' || matrix.platform == inputs.golangci-platform) }}
+        shell: bash
+        env:
+          MODULE_DIRECTORIES: ${{ inputs.golangci-additional-working-directories }}
+          CGO_ENABLED: ${{ inputs.golangci-cgo-enabled }}
+          GOARCH: ${{ matrix.go-arch }}
+        run: |
+          while IFS= read -r _directory; do
+            [ -z "$_directory" ] && continue
+            (cd "$_directory" && golangci-lint run)
+          done <<< "$MODULE_DIRECTORIES"
+      - name: Check formatting
+        if: ${{ !cancelled() && (steps.prepare-build.outcome == 'success' || steps.prepare-test.outcome == 'success') && inputs.run-golangci-lint && inputs.check-format && (inputs.golangci-go-version == '' || matrix.go-version == inputs.golangci-go-version) && (inputs.golangci-platform == '' || matrix.platform == inputs.golangci-platform) }}
+        uses: $/go-format
+        with:
+          working-directory: ${{ inputs.working-directory }}
       - name: go-test
         if: inputs.run-tests
         shell: bash
@@ -575,43 +612,6 @@ jobs:
           else
             go test -race "${_build_flags[@]}" $_packages
           fi
-      - name: golangci-lint
-        if: ${{ !cancelled() && (steps.prepare-build.outcome == 'success' || steps.prepare-test.outcome == 'success') && inputs.run-golangci-lint && (inputs.golangci-go-version == '' || matrix.go-version == inputs.golangci-go-version) && (inputs.golangci-platform == '' || matrix.platform == inputs.golangci-platform) }}
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0 https://github.com/golangci/golangci-lint-action/releases/tag/v9.3.0
-        env:
-          CGO_ENABLED: ${{ inputs.golangci-cgo-enabled }}
-          GOARCH: ${{ matrix.go-arch }}
-        with:
-          version: ${{ inputs.golangci-version }}
-          working-directory: ${{ inputs.working-directory }}
-          args: ${{ inputs.test-tags != '' && format('--build-tags="{0}"', inputs.test-tags) || '' }}
-      - name: golangci-lint (additional checks)
-        if: ${{ !cancelled() && (steps.prepare-build.outcome == 'success' || steps.prepare-test.outcome == 'success') && inputs.run-golangci-lint && inputs.golangci-extra-args != '' && (inputs.golangci-go-version == '' || matrix.go-version == inputs.golangci-go-version) && (inputs.golangci-platform == '' || matrix.platform == inputs.golangci-platform) }}
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0 https://github.com/golangci/golangci-lint-action/releases/tag/v9.3.0
-        env:
-          CGO_ENABLED: ${{ inputs.golangci-cgo-enabled }}
-          GOARCH: ${{ matrix.go-arch }}
-        with:
-          version: ${{ inputs.golangci-version }}
-          working-directory: ${{ inputs.working-directory }}
-          args: ${{ inputs.test-tags != '' && format('--build-tags="{0}" {1}', inputs.test-tags, inputs.golangci-extra-args) || inputs.golangci-extra-args }}
-      - name: golangci-lint (additional modules)
-        if: ${{ !cancelled() && (steps.prepare-build.outcome == 'success' || steps.prepare-test.outcome == 'success') && inputs.run-golangci-lint && inputs.golangci-additional-working-directories != '' && (inputs.golangci-go-version == '' || matrix.go-version == inputs.golangci-go-version) && (inputs.golangci-platform == '' || matrix.platform == inputs.golangci-platform) }}
-        shell: bash
-        env:
-          MODULE_DIRECTORIES: ${{ inputs.golangci-additional-working-directories }}
-          CGO_ENABLED: ${{ inputs.golangci-cgo-enabled }}
-          GOARCH: ${{ matrix.go-arch }}
-        run: |
-          while IFS= read -r _directory; do
-            [ -z "$_directory" ] && continue
-            (cd "$_directory" && golangci-lint run)
-          done <<< "$MODULE_DIRECTORIES"
-      - name: Check formatting
-        if: ${{ !cancelled() && (steps.prepare-build.outcome == 'success' || steps.prepare-test.outcome == 'success') && inputs.run-golangci-lint && inputs.check-format && (inputs.golangci-go-version == '' || matrix.go-version == inputs.golangci-go-version) && (inputs.golangci-platform == '' || matrix.platform == inputs.golangci-platform) }}
-        uses: $/go-format
-        with:
-          working-directory: ${{ inputs.working-directory }}
       - name: Run NilAway
         if: ${{ !cancelled() && (steps.prepare-build.outcome == 'success' || steps.prepare-test.outcome == 'success') && inputs.run-nilaway && (inputs.nilaway-go-version == '' || matrix.go-version == inputs.nilaway-go-version) && (inputs.nilaway-platform == '' || matrix.platform == inputs.nilaway-platform) }}
         uses: $/go-nilaway
