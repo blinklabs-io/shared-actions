@@ -8,6 +8,9 @@ Set `check-dockerfile: true` to run the Dockerfile checks before each build.
 An optional `pre-build-script` names a Bash file inside the checkout. It runs
 once, and both architecture builds require it to pass. Use `max-parallel` to
 limit simultaneous builds. Jobs need only `contents: read` and do not push images.
+For branch protection, require the `build` check for each configured
+architecture under the caller job. A failed pre-build check makes those checks
+fail before checkout or image building.
 
 ## Flutter APK builds
 

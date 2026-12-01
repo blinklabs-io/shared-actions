@@ -10,19 +10,33 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-func TestDockerCIPreBuildScript(t *testing.T) {
+type dockerCIWorkflow struct {
+	Jobs map[string]struct {
+		Needs []string
+		If    string
+		Steps []struct {
+			Name string
+			Run  string
+			Env  map[string]string
+		}
+	}
+}
+
+func loadDockerCIWorkflow(t *testing.T) dockerCIWorkflow {
+	t.Helper()
 	data, err := os.ReadFile("../.github/workflows/reuseable-ci-docker-multiarch.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var workflow struct {
-		Jobs map[string]struct {
-			Steps []struct{ Run string }
-		}
-	}
+	var workflow dockerCIWorkflow
 	if err := yaml.Unmarshal(data, &workflow); err != nil {
 		t.Fatal(err)
 	}
+	return workflow
+}
+
+func TestDockerCIPreBuildScript(t *testing.T) {
+	workflow := loadDockerCIWorkflow(t)
 	var script string
 	for _, step := range workflow.Jobs["pre-build"].Steps {
 		if step.Run != "" {
@@ -81,6 +95,43 @@ func TestDockerCIPreBuildScript(t *testing.T) {
 			}
 			if status != tc.status || !strings.Contains(string(out), tc.output) || strings.Contains(string(out), "escaped checkout") {
 				t.Fatalf("status = %d, output = %q, want %d and %q", status, out, tc.status, tc.output)
+			}
+		})
+	}
+}
+
+func TestDockerCIBuildChecksGateOnPreBuild(t *testing.T) {
+	build := loadDockerCIWorkflow(t).Jobs["build"]
+	if len(build.Needs) != 1 || build.Needs[0] != "pre-build" {
+		t.Fatalf("build dependencies = %v, want [pre-build]", build.Needs)
+	}
+	if build.If != "${{ !cancelled() }}" {
+		t.Fatalf("build condition = %q, want build checks to run after a failure or skip", build.If)
+	}
+	if len(build.Steps) == 0 || build.Steps[0].Name != "Require successful pre-build check" {
+		t.Fatal("build must check the pre-build result before checkout or Docker setup")
+	}
+	gate := build.Steps[0]
+	if gate.Env["PRE_BUILD_RESULT"] != "${{ needs.pre-build.result }}" ||
+		gate.Env["PRE_BUILD_SCRIPT"] != "${{ inputs.pre-build-script }}" {
+		t.Fatal("build gate must use the pre-build result and configured script")
+	}
+	for _, tc := range []struct {
+		name, script, result string
+		pass                 bool
+	}{
+		{"successful pre-build", "check.sh", "success", true},
+		{"optional pre-build omitted", "", "skipped", true},
+		{"failed pre-build", "check.sh", "failure", false},
+		{"configured pre-build skipped", "check.sh", "skipped", false},
+		{"unexpected failure without a script", "", "failure", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := exec.CommandContext(t.Context(), "bash", "-euo", "pipefail", "-c", gate.Run)
+			cmd.Env = append(os.Environ(), "PRE_BUILD_RESULT="+tc.result, "PRE_BUILD_SCRIPT="+tc.script)
+			out, err := cmd.CombinedOutput()
+			if (err == nil) != tc.pass || (!tc.pass && !strings.Contains(string(out), "pre-build check must succeed")) {
+				t.Fatalf("build gate pass = %t, want %t (%v)\n%s", err == nil, tc.pass, err, out)
 			}
 		})
 	}

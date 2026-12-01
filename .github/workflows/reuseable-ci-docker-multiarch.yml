@@ -83,9 +83,8 @@ jobs:
 
   build:
     needs: [pre-build]
-    if: >-
-      !cancelled() && (needs.pre-build.result == 'success' ||
-      (needs.pre-build.result == 'skipped' && inputs.pre-build-script == ''))
+    # Schedule the required build checks even when pre-build fails.
+    if: ${{ !cancelled() }}
     permissions:
       contents: read
     strategy:
@@ -96,6 +95,18 @@ jobs:
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     steps:
+      - name: Require successful pre-build check
+        shell: bash
+        env:
+          PRE_BUILD_RESULT: ${{ needs.pre-build.result }}
+          PRE_BUILD_SCRIPT: ${{ inputs.pre-build-script }}
+        run: |
+          if [[ "$PRE_BUILD_RESULT" == 'success' ||
+                ( "$PRE_BUILD_RESULT" == 'skipped' && -z "$PRE_BUILD_SCRIPT" ) ]]; then
+            exit 0
+          fi
+          echo '::error::pre-build check must succeed before Docker can build'
+          exit 1
       - name: Validate architecture
         env:
           ARCH: ${{ matrix.arch }}
