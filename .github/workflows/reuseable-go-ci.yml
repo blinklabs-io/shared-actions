@@ -479,7 +479,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   baseline:
-    name: Vet, lint and unit tests · ${{ matrix.module == '.' && '. (root)' || matrix.module }}
+    name: Baseline
     needs: [validate, preflight]
     strategy:
       fail-fast: false
@@ -526,7 +526,7 @@ jobs:
       coverage-file: ${{ inputs.coverage-file }}
 
   tests:
-    name: Unit tests · ${{ matrix.module == '.' && '. (root)' || matrix.module }}
+    name: Test matrix
     needs: [validate, baseline]
     if: needs.validate.outputs.has-tests == 'true'
     strategy:
@@ -563,7 +563,7 @@ jobs:
       windows-test-packages: ${{ inputs.windows-test-packages }}
 
   analysis:
-    name: NilAway and vulnerability checks · ${{ matrix.module == '.' && '. (root)' || matrix.module }}
+    name: Static analysis
     needs: baseline
     if: inputs.run-nilaway || inputs.run-govulncheck
     strategy:
@@ -609,7 +609,7 @@ jobs:
       nilaway-go-version: ${{ inputs.analysis-go-version }}
 
   race:
-    name: Race tests · ${{ matrix.module == '.' && '. (root)' || matrix.module }}
+    name: Race detection
     needs: baseline
     if: inputs.race-enabled
     strategy:
@@ -646,7 +646,7 @@ jobs:
       test-flags: ${{ inputs.test-flags }}
 
   integration:
-    name: Additional Go tests · ${{ matrix.module == '.' && '. (root)' || matrix.module }}
+    name: Additional suites
     needs: baseline
     if: inputs.extra-test-packages != ''
     strategy:
@@ -684,7 +684,7 @@ jobs:
       test-flags: ${{ inputs.extra-test-flags }}
 
   build:
-    name: Binary builds · ${{ matrix.module == '.' && '. (root)' || matrix.module }}
+    name: Build targets
     needs: baseline
     if: inputs.run-build || inputs.build-packages != '' || inputs.build-flags != '' || inputs.cross-build-targets != '[]'
     strategy:

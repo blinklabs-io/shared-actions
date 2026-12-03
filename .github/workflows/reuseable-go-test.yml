@@ -801,7 +801,7 @@ jobs:
   # others, so one run still reports every broken target.
   cross-build:
     if: inputs.cross-build-targets != '[]'
-    name: cross-build
+    name: ${{ inputs.stage-label != '' && inputs.cross-build-targets != '[]' && format('Cross-build · {0}', inputs.working-directory == '.' && '. (root)' || inputs.working-directory) || 'cross-build' }}
     needs: [go-test]
     runs-on: ubuntu-26.04
     timeout-minutes: ${{ inputs.timeout-minutes }}
