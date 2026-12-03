@@ -22,6 +22,7 @@ type commonGoWorkflow struct {
 		} `yaml:"workflow_call"`
 	} `yaml:"on"`
 	Jobs map[string]struct {
+		Name     string
 		RunsOn   string `yaml:"runs-on"`
 		Uses     string
 		Needs    any
@@ -50,6 +51,9 @@ func commonGoCI(t *testing.T) commonGoWorkflow {
 
 func TestCommonGoCIStages(t *testing.T) {
 	w := commonGoCI(t)
+	if w.Jobs["complete"].Name != "Go CI" {
+		t.Error("the aggregate Go CI check name must stay stable")
+	}
 	want := map[string][]string{
 		"preflight": {"validate"}, "baseline": {"validate", "preflight"}, "tests": {"validate", "baseline"},
 		"analysis": {"baseline"}, "race": {"baseline"}, "integration": {"baseline"}, "build": {"baseline"},
@@ -75,6 +79,9 @@ func TestCommonGoCIStages(t *testing.T) {
 			continue
 		}
 		job := w.Jobs[name]
+		if label, _ := job.With["stage-label"].(string); label == "" {
+			t.Errorf("%s must label its Go jobs by stage", name)
+		}
 		if job.Uses != "./.github/workflows/reuseable-go-test.yml" {
 			t.Errorf("%s must use the same-commit Go implementation", name)
 		}
@@ -331,6 +338,139 @@ func TestCommonGoCompletionRejectsFailedOrSkippedGates(t *testing.T) {
 			out, err := cmd.CombinedOutput()
 			if (err == nil) != tc.pass {
 				t.Fatalf("aggregate pass=%t, want %t: %s", err == nil, tc.pass, out)
+			}
+		})
+	}
+}
+
+func TestGoCIStageSummaryExplainsSkippedJobs(t *testing.T) {
+	script := commonGoCI(t).Jobs["complete"].Steps[1].Run
+	output := filepath.Join(t.TempDir(), "summary")
+	cmd := exec.CommandContext(t.Context(), "bash", "-e", "-c", script)
+	cmd.Env = append(os.Environ(),
+		"GITHUB_STEP_SUMMARY="+output,
+		`RESULTS={"validate":{"result":"success"},"preflight":{"result":"failure"},"baseline":{"result":"skipped"},"tests":{"result":"skipped"},"analysis":{"result":"skipped"},"race":{"result":"skipped"},"integration":{"result":"skipped"},"build":{"result":"skipped"}}`,
+		"HAS_TESTS=false", "ANALYSIS_ENABLED=true", "RACE_ENABLED=true", "INTEGRATION_ENABLED=false", "BUILD_ENABLED=false",
+	)
+	if data, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("run CI stage summary: %v\n%s", err, data)
+	}
+	summary, err := os.ReadFile(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"| Formatting and module integrity | failure |",
+		"| Race tests | skipped (blocked by Formatting and module integrity) |",
+		"| Additional Go tests | skipped (disabled) |",
+		"| Remaining unit tests | skipped (no remaining matrix entries) |",
+	} {
+		if !strings.Contains(string(summary), want) {
+			t.Errorf("summary is missing %q:\n%s", want, summary)
+		}
+	}
+}
+
+func TestGoCIFailureSummaryPreservesFailureAndNamesPackage(t *testing.T) {
+	workflow := readReusableWorkflow(t, "../.github/workflows/reuseable-go-test.yml")
+	var test, report string
+	for _, step := range workflow.Jobs["go-test"].Steps {
+		switch step.Name {
+		case "go-test-race":
+			test = step.Run
+		case "Summarize failed Go checks":
+			report = step.Run
+		}
+	}
+	if test == "" || report == "" {
+		t.Fatal("race test or failure reporter is missing")
+	}
+	capture, err := filepath.Abs("../go-ci-capture/capture.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name     string
+		body     string
+		want     []string
+		exitCode int
+		blockLog bool
+	}{
+		{
+			name: "plain timeout",
+			body: `for test in 1 2 3 4 5 6 7 8 9 10 11 12 13; do printf '%s\n' "--- FAIL: Test$test"; done
+printf '%s\n' 'panic: test timed out after 10m0s' 'FAIL example.com/project/conformance 600s' '<img src=untrusted>'
+exit 7`,
+			want:     []string{"Go test timed out", "example.com/project/conformance"},
+			exitCode: 7,
+		},
+		{
+			name: "JSON race report",
+			body: `printf '%s\n' '{"Action":"output","Package":"example.com/project/conformance","Output":"WARNING: DATA RACE\n"}' '{"Action":"fail","Package":"example.com/project/conformance","Test":"TestReader/subtest"}' '{"Action":"fail","Package":"example.com/project/conformance"}' '<img src=untrusted>'
+exit 7`,
+			want:     []string{"Go detected a data race", "example.com/project/conformance", "TestReader/subtest"},
+			exitCode: 7,
+		},
+		{
+			name:     "passing test with unavailable diagnostics",
+			body:     `printf '%s\n' 'ok example.com/project 1s'`,
+			blockLog: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			if tc.blockLog {
+				if err := os.Mkdir(filepath.Join(tmp, "go-ci-test.log"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(tmp, "go"), []byte("#!/bin/sh\n"+tc.body+"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			run := exec.CommandContext(t.Context(), "bash", "-e", "-c", test)
+			run.Env = append(os.Environ(),
+				"PATH="+tmp+string(os.PathListSeparator)+os.Getenv("PATH"),
+				"RUNNER_TEMP="+tmp, "GO_CI_CAPTURE="+capture, "TEST_PACKAGES=./...",
+			)
+			data, err := run.CombinedOutput()
+			code := 0
+			if err != nil {
+				exit, ok := err.(*exec.ExitError)
+				if !ok {
+					t.Fatal(err)
+				}
+				code = exit.ExitCode()
+			}
+			if code != tc.exitCode {
+				t.Fatalf("go test exit code %d, want %d:\n%s", code, tc.exitCode, data)
+			}
+			if code == 0 {
+				if !strings.Contains(string(data), "ok example.com/project") {
+					t.Fatalf("unavailable capture hid Go output:\n%s", data)
+				}
+				return
+			}
+
+			output := filepath.Join(tmp, "summary")
+			summarize := exec.CommandContext(t.Context(), "bash", "-e", "-c", report)
+			summarize.Env = append(os.Environ(), "RUNNER_TEMP="+tmp, "RACE_RESULT=failure",
+				"GITHUB_STEP_SUMMARY="+output, "GITHUB_SERVER_URL=https://github.com",
+				"GITHUB_REPOSITORY=example/project", "GITHUB_RUN_ID=123", "CHECK_RUN_ID=456",
+			)
+			if data, err := summarize.CombinedOutput(); err != nil {
+				t.Fatalf("run CI failure summary: %v\n%s", err, data)
+			}
+			summary, err := os.ReadFile(output)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range append(tc.want, "Go race tests failed", "/actions/runs/123/job/456") {
+				if !strings.Contains(string(summary), want) {
+					t.Errorf("summary is missing %q:\n%s", want, summary)
+				}
+			}
+			if strings.Contains(string(summary), "untrusted") {
+				t.Fatalf("Go test output escaped into the summary:\n%s", summary)
 			}
 		})
 	}

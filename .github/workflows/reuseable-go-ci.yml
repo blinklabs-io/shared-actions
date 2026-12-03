@@ -300,6 +300,7 @@ permissions:
 
 jobs:
   validate:
+    name: Validate Go CI settings
     runs-on: ubuntu-26.04
     outputs:
       test-matrix: ${{ steps.matrix.outputs.test-matrix }}
@@ -405,7 +406,7 @@ jobs:
           echo "test-flags=${_normal_flags[*]-}" >> "$GITHUB_OUTPUT"
 
   preflight:
-    name: Fast checks (${{ matrix.module }})
+    name: Formatting and module integrity · ${{ matrix.module == '.' && '. (root)' || matrix.module }}
     needs: validate
     strategy:
       fail-fast: false
@@ -429,26 +430,56 @@ jobs:
           cache-dependency-path: |
             ${{ matrix.module }}/go.mod
             ${{ matrix.module }}/go.sum
-      - name: Install formatter
+      - name: Install Go formatters
+        id: install-formatters
         if: inputs.check-format
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: ${{ inputs.golangci-version }}
           working-directory: ${{ matrix.module }}
           install-only: true
-      - name: Check formatting
+      - name: Check configured Go formatters and gofumpt
+        id: format
         if: inputs.check-format
         uses: $/go-format
         with:
           working-directory: ${{ matrix.module }}
-      - name: Verify module integrity
+      - name: Verify downloaded Go modules
+        id: verify-modules
         if: inputs.verify-modules
         run: |
           go mod download
           go mod verify
+      - name: Summarize failed formatting or module checks
+        if: failure()
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        env:
+          CHECK_RUN_ID: ${{ job.check_run_id }}
+          INSTALL_RESULT: ${{ steps.install-formatters.outcome }}
+          FORMAT_RESULT: ${{ steps.format.outcome }}
+          VERIFY_RESULT: ${{ steps.verify-modules.outcome }}
+        run: |
+          _link="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          if [[ "$CHECK_RUN_ID" =~ ^[1-9][0-9]*$ ]]; then
+            _link="$_link/job/$CHECK_RUN_ID"
+          fi
+          {
+            printf '### Formatting and module integrity failed\n\n'
+            if [[ "$FORMAT_RESULT" == failure ]]; then
+              printf '%s\n' 'Review the formatter diff in the log. Run golangci-lint fmt and golangci-lint fmt --enable=gofumpt in the affected module.'
+            elif [[ "$VERIFY_RESULT" == failure ]]; then
+              printf '%s\n' 'Review the download or integrity error from go mod download and go mod verify.'
+            elif [[ "$INSTALL_RESULT" == failure ]]; then
+              printf '%s\n' 'Go formatter installation failed. Review the tool setup error.'
+            else
+              printf '%s\n' 'Checkout or Go setup failed. Review the first error in the job.'
+            fi
+            printf '\n[Open the job log](%s)\n' "$_link"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   baseline:
-    name: Baseline (${{ matrix.module }})
+    name: Vet, lint and unit tests · ${{ matrix.module == '.' && '. (root)' || matrix.module }}
     needs: [validate, preflight]
     strategy:
       fail-fast: false
@@ -457,6 +488,7 @@ jobs:
         module: ${{ fromJSON(inputs.module-directories) }}
     uses: ./.github/workflows/reuseable-go-test.yml
     with:
+      stage-label: Vet, lint and unit tests
       working-directory: ${{ matrix.module }}
       max-parallel: ${{ format('{0}', inputs.max-parallel) }}
       prepare-before-build: true
@@ -494,7 +526,7 @@ jobs:
       coverage-file: ${{ inputs.coverage-file }}
 
   tests:
-    name: Remaining tests (${{ matrix.module }})
+    name: Unit tests · ${{ matrix.module == '.' && '. (root)' || matrix.module }}
     needs: [validate, baseline]
     if: needs.validate.outputs.has-tests == 'true'
     strategy:
@@ -504,6 +536,7 @@ jobs:
         module: ${{ fromJSON(inputs.module-directories) }}
     uses: ./.github/workflows/reuseable-go-test.yml
     with:
+      stage-label: Unit tests
       working-directory: ${{ matrix.module }}
       max-parallel: ${{ format('{0}', inputs.max-parallel) }}
       prepare-before-build: true
@@ -530,7 +563,7 @@ jobs:
       windows-test-packages: ${{ inputs.windows-test-packages }}
 
   analysis:
-    name: Deeper analysis (${{ matrix.module }})
+    name: NilAway and vulnerability checks · ${{ matrix.module == '.' && '. (root)' || matrix.module }}
     needs: baseline
     if: inputs.run-nilaway || inputs.run-govulncheck
     strategy:
@@ -540,6 +573,7 @@ jobs:
         module: ${{ fromJSON(inputs.module-directories) }}
     uses: ./.github/workflows/reuseable-go-test.yml
     with:
+      stage-label: NilAway and vulnerability checks
       working-directory: ${{ matrix.module }}
       max-parallel: ${{ format('{0}', inputs.max-parallel) }}
       prepare-before-build: true
@@ -575,7 +609,7 @@ jobs:
       nilaway-go-version: ${{ inputs.analysis-go-version }}
 
   race:
-    name: Race (${{ matrix.module }})
+    name: Race tests · ${{ matrix.module == '.' && '. (root)' || matrix.module }}
     needs: baseline
     if: inputs.race-enabled
     strategy:
@@ -585,6 +619,7 @@ jobs:
         module: ${{ fromJSON(inputs.module-directories) }}
     uses: ./.github/workflows/reuseable-go-test.yml
     with:
+      stage-label: Race tests
       working-directory: ${{ matrix.module }}
       max-parallel: ${{ format('{0}', inputs.max-parallel) }}
       prepare-before-build: true
@@ -611,7 +646,7 @@ jobs:
       test-flags: ${{ inputs.test-flags }}
 
   integration:
-    name: Additional suites (${{ matrix.module }})
+    name: Additional Go tests · ${{ matrix.module == '.' && '. (root)' || matrix.module }}
     needs: baseline
     if: inputs.extra-test-packages != ''
     strategy:
@@ -621,6 +656,7 @@ jobs:
         module: ${{ fromJSON(inputs.module-directories) }}
     uses: ./.github/workflows/reuseable-go-test.yml
     with:
+      stage-label: Additional Go tests
       working-directory: ${{ matrix.module }}
       max-parallel: ${{ format('{0}', inputs.max-parallel) }}
       prepare-before-build: true
@@ -648,7 +684,7 @@ jobs:
       test-flags: ${{ inputs.extra-test-flags }}
 
   build:
-    name: Binary builds (${{ matrix.module }})
+    name: Binary builds · ${{ matrix.module == '.' && '. (root)' || matrix.module }}
     needs: baseline
     if: inputs.run-build || inputs.build-packages != '' || inputs.build-flags != '' || inputs.cross-build-targets != '[]'
     strategy:
@@ -658,6 +694,7 @@ jobs:
         module: ${{ fromJSON(inputs.module-directories) }}
     uses: ./.github/workflows/reuseable-go-test.yml
     with:
+      stage-label: Binary builds
       working-directory: ${{ matrix.module }}
       max-parallel: ${{ format('{0}', inputs.max-parallel) }}
       prepare-before-build: true
@@ -714,3 +751,54 @@ jobs:
             (if $integration then .integration.result == "success" else true end) and
             (if $build then .build.result == "success" else true end)
           ' <<< "$RESULTS"
+
+      - name: Publish Go CI stage results
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        shell: bash
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          HAS_TESTS: ${{ needs.validate.outputs.has-tests || 'false' }}
+          ANALYSIS_ENABLED: ${{ inputs.run-nilaway || inputs.run-govulncheck }}
+          RACE_ENABLED: ${{ inputs.race-enabled }}
+          INTEGRATION_ENABLED: ${{ inputs.extra-test-packages != '' }}
+          BUILD_ENABLED: ${{ inputs.run-build || inputs.build-packages != '' || inputs.build-flags != '' || inputs.cross-build-targets != '[]' }}
+        run: |
+          {
+            printf '### Go CI stages\n\n| Stage | Result |\n| --- | --- |\n'
+            jq -r --argjson tests "$HAS_TESTS" --argjson analysis "$ANALYSIS_ENABLED" \
+              --argjson race "$RACE_ENABLED" --argjson integration "$INTEGRATION_ENABLED" \
+              --argjson build "$BUILD_ENABLED" '
+              . as $results |
+              {
+                validate: "Validate Go CI settings",
+                preflight: "Formatting and module integrity",
+                baseline: "Vet, lint and baseline tests",
+                tests: "Remaining unit tests",
+                analysis: "NilAway and vulnerability checks",
+                race: "Race tests",
+                integration: "Additional Go tests",
+                build: "Binary builds"
+              } as $labels |
+              def status($id): $results[$id].result // "unknown";
+              def row($id; $enabled; $dependencies):
+                status($id) as $result |
+                ([$dependencies[] | select(status(.) != "success")] | first // null) as $blocker |
+                (if $result != "skipped" then $result
+                 elif $id != "tests" and ($enabled | not) then "skipped (disabled)"
+                 elif $id == "tests" and status("validate") == "success" and ($enabled | not) then
+                   "skipped (no remaining matrix entries)"
+                 elif $blocker != null then "skipped (blocked by " + $labels[$blocker] + ")"
+                 else "skipped (required stage did not run)" end) as $display |
+                "| " + $labels[$id] + " | " + $display + " |";
+              ["validate", "preflight", "baseline"] as $gates |
+              row("validate"; true; []),
+              row("preflight"; true; ["validate"]),
+              row("baseline"; true; ["validate", "preflight"]),
+              row("tests"; $tests; $gates),
+              row("analysis"; $analysis; $gates),
+              row("race"; $race; $gates),
+              row("integration"; $integration; $gates),
+              row("build"; $build; $gates)
+            ' <<< "$RESULTS"
+          } >> "$GITHUB_STEP_SUMMARY"

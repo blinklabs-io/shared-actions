@@ -10,7 +10,7 @@ paths:
       - 'specifying action "\$/go-format" in invalid format because ref is missing'
   .github/workflows/reuseable-go-test.yml:
     ignore:
-      - 'specifying action "\$/go-(nilaway|format|vulncheck)" in invalid format because ref is missing'
+      - 'specifying action "\$/go-(nilaway|format|vulncheck|ci-capture)" in invalid format because ref is missing'
   .github/workflows/reuseable-govulncheck.yml:
     ignore:
       - 'specifying action "\$/go-vulncheck" in invalid format because ref is missing'
