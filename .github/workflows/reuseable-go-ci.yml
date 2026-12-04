@@ -773,8 +773,8 @@ jobs:
               {
                 validate: "Validate Go CI settings",
                 preflight: "Formatting and module integrity",
-                baseline: "Vet, lint and baseline tests",
-                tests: "Remaining unit tests",
+                baseline: "Vet, lint and unit tests",
+                tests: "Unit tests",
                 analysis: "NilAway and vulnerability checks",
                 race: "Race tests",
                 integration: "Additional Go tests",

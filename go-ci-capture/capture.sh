@@ -12,8 +12,15 @@ json_test='"Test"[[:space:]]*:'
 if ! { : > "$log"; } 2>/dev/null; then
   remaining=0
 fi
-while IFS= read -r line; do
-  printf '%s\n' "$line"
+while :; do
+  if IFS= read -r line; then
+    printf '%s\n' "$line"
+  elif [[ -n "$line" ]]; then
+    # A partial last line is still a diagnostic. Preserve its console bytes.
+    printf '%s' "$line"
+  else
+    break
+  fi
   if (( remaining == 0 || ${#line} > 8192 )); then
     continue
   fi
@@ -33,4 +40,3 @@ while IFS= read -r line; do
     remaining=0
   fi
 done
-printf '%s' "$line"

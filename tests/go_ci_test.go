@@ -344,7 +344,8 @@ func TestCommonGoCompletionRejectsFailedOrSkippedGates(t *testing.T) {
 }
 
 func TestGoCIStageSummaryExplainsSkippedJobs(t *testing.T) {
-	script := commonGoCI(t).Jobs["complete"].Steps[1].Run
+	workflow := commonGoCI(t)
+	script := workflow.Jobs["complete"].Steps[1].Run
 	output := filepath.Join(t.TempDir(), "summary")
 	cmd := exec.CommandContext(t.Context(), "bash", "-e", "-c", script)
 	cmd.Env = append(os.Environ(),
@@ -363,7 +364,8 @@ func TestGoCIStageSummaryExplainsSkippedJobs(t *testing.T) {
 		"| Formatting and module integrity | failure |",
 		"| Race tests | skipped (blocked by Formatting and module integrity) |",
 		"| Additional Go tests | skipped (disabled) |",
-		"| Remaining unit tests | skipped (no remaining matrix entries) |",
+		"| " + workflow.Jobs["baseline"].With["stage-label"].(string) + " | skipped (blocked by Formatting and module integrity) |",
+		"| " + workflow.Jobs["tests"].With["stage-label"].(string) + " | skipped (no remaining matrix entries) |",
 	} {
 		if !strings.Contains(string(summary), want) {
 			t.Errorf("summary is missing %q:\n%s", want, summary)
@@ -395,6 +397,7 @@ func TestGoCIFailureSummaryPreservesFailureAndNamesPackage(t *testing.T) {
 		want     []string
 		exitCode int
 		blockLog bool
+		wantTail string
 	}{
 		{
 			name: "plain timeout",
@@ -410,6 +413,13 @@ exit 7`,
 exit 7`,
 			want:     []string{"Go detected a data race", "example.com/project/conformance", "TestReader/subtest"},
 			exitCode: 7,
+		},
+		{
+			name:     "unterminated package failure",
+			body:     "printf '%s' 'FAIL example.com/project/unterminated 1s'\nexit 7",
+			want:     []string{"example.com/project/unterminated"},
+			exitCode: 7,
+			wantTail: "FAIL example.com/project/unterminated 1s",
 		},
 		{
 			name:     "passing test with unavailable diagnostics",
@@ -444,6 +454,9 @@ exit 7`,
 			if code != tc.exitCode {
 				t.Fatalf("go test exit code %d, want %d:\n%s", code, tc.exitCode, data)
 			}
+			if tc.wantTail != "" && !strings.HasSuffix(string(data), tc.wantTail) {
+				t.Fatalf("capture changed the unterminated console output: %q", data)
+			}
 			if code == 0 {
 				if !strings.Contains(string(data), "ok example.com/project") {
 					t.Fatalf("unavailable capture hid Go output:\n%s", data)
@@ -474,4 +487,50 @@ exit 7`,
 			}
 		})
 	}
+}
+
+func TestGoCIFailureSummaryNamesOptionalChecks(t *testing.T) {
+	workflow := readReusableWorkflow(t, "../.github/workflows/reuseable-go-test.yml")
+	steps := workflow.Jobs["go-test"].Steps
+	stepIDs := make(map[string]string, len(steps))
+	for _, step := range steps {
+		stepIDs[step.Name] = step.ID
+	}
+	for _, report := range steps {
+		if report.Name != "Summarize failed Go checks" {
+			continue
+		}
+		for _, tc := range []struct {
+			step, env, detail string
+		}{
+			{"Check go.mod is tidy", "TIDY_LEGACY_RESULT", "Module tidiness check failed."},
+			{"Check prepared module tidiness", "TIDY_RESULT", "Module tidiness check failed."},
+			{"Check formatting", "FORMAT_RESULT", "Go formatting check failed."},
+			{"go-test-extra", "EXTRA_TEST_RESULT", "Additional Go tests failed."},
+			{"Test additional Go modules", "MODULE_TEST_RESULT", "Go tests in an additional module failed."},
+		} {
+			t.Run(tc.step, func(t *testing.T) {
+				id := stepIDs[tc.step]
+				if id == "" || report.Env[tc.env] != "${{ steps."+id+".outcome }}" {
+					t.Errorf("reporter does not read the outcome of %s", tc.step)
+				}
+				tmp := t.TempDir()
+				output := filepath.Join(tmp, "summary")
+				cmd := exec.CommandContext(t.Context(), "bash", "-e", "-c", report.Run)
+				cmd.Env = append(os.Environ(), "RUNNER_TEMP="+tmp, "GITHUB_STEP_SUMMARY="+output, tc.env+"=failure")
+				if data, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("run CI failure summary: %v\n%s", err, data)
+				}
+				summary, err := os.ReadFile(output)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(string(summary), tc.detail) {
+					t.Errorf("summary is missing %q:\n%s", tc.detail, summary)
+				}
+			})
+		}
+		return
+	}
+	t.Fatal("failure reporter is missing")
 }

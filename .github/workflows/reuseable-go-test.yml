@@ -341,6 +341,7 @@ jobs:
         with:
           setup_only: true
       - name: Check go.mod is tidy
+        id: tidy-legacy
         if: inputs.check-mod-tidy && !inputs.prepare-before-build
         shell: bash
         run: |
@@ -471,6 +472,7 @@ jobs:
             (cd "$_directory" && golangci-lint run)
           done <<< "$MODULE_DIRECTORIES"
       - name: Check formatting
+        id: format
         if: ${{ !cancelled() && (steps.prepare-build.outcome == 'success' || steps.prepare-test.outcome == 'success') && inputs.run-golangci-lint && inputs.check-format && (inputs.golangci-go-version == '' || matrix.go-version == inputs.golangci-go-version) && (inputs.golangci-platform == '' || matrix.platform == inputs.golangci-platform) }}
         uses: $/go-format
         with:
@@ -528,6 +530,7 @@ jobs:
             go test "${_build_flags[@]}" "${_flags[@]}" $_packages
           fi
       - name: go-test-extra
+        id: extra-tests
         if: inputs.run-tests && inputs.extra-test-packages != ''
         shell: bash
         env:
@@ -559,6 +562,7 @@ jobs:
             go test "${_build_flags[@]}" $TEST_PACKAGES
           fi
       - name: Test additional Go modules
+        id: module-tests
         if: inputs.run-tests && inputs.additional-module-directories != ''
         shell: bash
         env:
@@ -722,7 +726,11 @@ jobs:
           CHECK_RUN_ID: ${{ job.check_run_id }}
           UNIT_RESULT: ${{ steps.unit-tests.outcome }}
           RACE_RESULT: ${{ steps.race-tests.outcome }}
+          EXTRA_TEST_RESULT: ${{ steps.extra-tests.outcome }}
+          MODULE_TEST_RESULT: ${{ steps.module-tests.outcome }}
           TIDY_RESULT: ${{ steps.tidy.outcome }}
+          TIDY_LEGACY_RESULT: ${{ steps.tidy-legacy.outcome }}
+          FORMAT_RESULT: ${{ steps.format.outcome }}
           VET_RESULT: ${{ steps.vet.outcome }}
           LINT_RESULT: ${{ steps.lint.outcome }}
           NILAWAY_RESULT: ${{ steps.nilaway.outcome }}
@@ -737,8 +745,14 @@ jobs:
           elif [[ "$UNIT_RESULT" == failure ]]; then
             _reason="Go tests failed."
             _test=true
-          elif [[ "$TIDY_RESULT" == failure ]]; then
-            _reason="Module tidiness check failed. Review the go mod tidy diff."
+          elif [[ "$EXTRA_TEST_RESULT" == failure ]]; then
+            _reason="Additional Go tests failed."
+          elif [[ "$MODULE_TEST_RESULT" == failure ]]; then
+            _reason="Go tests in an additional module failed."
+          elif [[ "$TIDY_RESULT" == failure || "$TIDY_LEGACY_RESULT" == failure ]]; then
+            _reason="Module tidiness check failed. Review the go mod tidy output."
+          elif [[ "$FORMAT_RESULT" == failure ]]; then
+            _reason="Go formatting check failed. Review the formatter diff."
           elif [[ "$VET_RESULT" == failure ]]; then
             _reason="go vet failed."
           elif [[ "$LINT_RESULT" == failure ]]; then
