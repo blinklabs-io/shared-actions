@@ -14,28 +14,33 @@ permissions:
 
 jobs:
   build:
-    name: Build ${{ matrix.source.name }} on ${{ matrix.arch }}
+    name: Build ${{ matrix.source }} on ${{ matrix.arch }}
     strategy:
       fail-fast: false
       max-parallel: 2
       matrix:
         arch: [amd64, arm64]
-        source:
-          - name: docker-cardano-configs
-            ref: 29f4bc6c88c1538fa3b699e17a272c7b9db4318c
-          - name: cdnsd
-            ref: 3953be4f71d7ae3cdd8eceeef732e27e37570031
+        source: [docker-cardano-configs, cdnsd]
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-26.04' }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check out pilot repository
+      - name: Check out docker-cardano-configs
+        if: matrix.source == 'docker-cardano-configs'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: blinklabs-io/${{ matrix.source.name }}
-          ref: ${{ matrix.source.ref }}
+          repository: blinklabs-io/docker-cardano-configs
+          ref: 29f4bc6c88c1538fa3b699e17a272c7b9db4318c
+          persist-credentials: false
+          path: pilot-source
+      - name: Check out cdnsd
+        if: matrix.source == 'cdnsd'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: blinklabs-io/cdnsd
+          ref: 3953be4f71d7ae3cdd8eceeef732e27e37570031
           persist-credentials: false
           path: pilot-source
       - name: Build an OCI archive
