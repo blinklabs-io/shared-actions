@@ -375,17 +375,19 @@ func TestGoCIStageSummaryExplainsSkippedJobs(t *testing.T) {
 
 func TestGoCIFailureSummaryPreservesFailureAndNamesPackage(t *testing.T) {
 	workflow := readReusableWorkflow(t, "../.github/workflows/reuseable-go-test.yml")
-	var test, report string
+	var unitTest, raceTest, report string
 	for _, step := range workflow.Jobs["go-test"].Steps {
 		switch step.Name {
+		case "go-test":
+			unitTest = step.Run
 		case "go-test-race":
-			test = step.Run
+			raceTest = step.Run
 		case "Summarize failed Go checks":
 			report = step.Run
 		}
 	}
-	if test == "" || report == "" {
-		t.Fatal("race test or failure reporter is missing")
+	if unitTest == "" || raceTest == "" || report == "" {
+		t.Fatal("Go test or failure reporter is missing")
 	}
 	capture, err := filepath.Abs("../go-ci-capture/capture.sh")
 	if err != nil {
@@ -398,6 +400,8 @@ func TestGoCIFailureSummaryPreservesFailureAndNamesPackage(t *testing.T) {
 		exitCode int
 		blockLog bool
 		wantTail string
+		flags    string
+		console  string
 	}{
 		{
 			name: "plain timeout",
@@ -422,6 +426,19 @@ exit 7`,
 			wantTail: "FAIL example.com/project/unterminated 1s",
 		},
 		{
+			name:     "plain compile failure",
+			want:     []string{"Package: `example.com/compile-failure`", "Test package failed to compile."},
+			exitCode: 1,
+			console:  "FAIL\texample.com/compile-failure [build failed]",
+		},
+		{
+			name:     "JSON compile failure",
+			want:     []string{"Package: `example.com/compile-failure`", "Test package failed to compile."},
+			exitCode: 1,
+			flags:    "-json",
+			console:  `"Action":"build-fail"`,
+		},
+		{
 			name:     "passing test with unavailable diagnostics",
 			body:     `printf '%s\n' 'ok example.com/project 1s'`,
 			blockLog: true,
@@ -434,13 +451,28 @@ exit 7`,
 					t.Fatal(err)
 				}
 			}
-			if err := os.WriteFile(filepath.Join(tmp, "go"), []byte("#!/bin/sh\n"+tc.body+"\n"), 0o755); err != nil {
-				t.Fatal(err)
+			script, outcome, failure := raceTest, "RACE_RESULT=failure", "Go race tests failed."
+			if tc.body != "" {
+				if err := os.WriteFile(filepath.Join(tmp, "go"), []byte("#!/bin/sh\n"+tc.body+"\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				script, outcome, failure = unitTest, "UNIT_RESULT=failure", "Go tests failed."
+				for name, contents := range map[string]string{
+					"go.mod":    "module example.com/compile-failure\n\ngo 1.26\n",
+					"broken.go": "package fixture\n\nvar _ = missingSymbol\n",
+				} {
+					if err := os.WriteFile(filepath.Join(tmp, name), []byte(contents), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
 			}
-			run := exec.CommandContext(t.Context(), "bash", "-e", "-c", test)
+			run := exec.CommandContext(t.Context(), "bash", "-e", "-c", script)
+			run.Dir = tmp
 			run.Env = append(os.Environ(),
 				"PATH="+tmp+string(os.PathListSeparator)+os.Getenv("PATH"),
 				"RUNNER_TEMP="+tmp, "GO_CI_CAPTURE="+capture, "TEST_PACKAGES=./...",
+				"GOWORK=off", "GOTOOLCHAIN=local", "GOFLAGS=", "TEST_FLAGS="+tc.flags,
 			)
 			data, err := run.CombinedOutput()
 			code := 0
@@ -454,6 +486,9 @@ exit 7`,
 			if code != tc.exitCode {
 				t.Fatalf("go test exit code %d, want %d:\n%s", code, tc.exitCode, data)
 			}
+			if tc.console != "" && !strings.Contains(string(data), tc.console) {
+				t.Fatalf("go test did not emit the expected compile diagnostic %q:\n%s", tc.console, data)
+			}
 			if tc.wantTail != "" && !strings.HasSuffix(string(data), tc.wantTail) {
 				t.Fatalf("capture changed the unterminated console output: %q", data)
 			}
@@ -466,7 +501,7 @@ exit 7`,
 
 			output := filepath.Join(tmp, "summary")
 			summarize := exec.CommandContext(t.Context(), "bash", "-e", "-c", report)
-			summarize.Env = append(os.Environ(), "RUNNER_TEMP="+tmp, "RACE_RESULT=failure",
+			summarize.Env = append(os.Environ(), "RUNNER_TEMP="+tmp, outcome,
 				"GITHUB_STEP_SUMMARY="+output, "GITHUB_SERVER_URL=https://github.com",
 				"GITHUB_REPOSITORY=example/project", "GITHUB_RUN_ID=123", "CHECK_RUN_ID=456",
 			)
@@ -477,7 +512,7 @@ exit 7`,
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, want := range append(tc.want, "Go race tests failed", "/actions/runs/123/job/456") {
+			for _, want := range append(tc.want, failure, "/actions/runs/123/job/456") {
 				if !strings.Contains(string(summary), want) {
 					t.Errorf("summary is missing %q:\n%s", want, summary)
 				}
