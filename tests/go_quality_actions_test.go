@@ -9,24 +9,24 @@ import (
 	"testing"
 )
 
-type goComposite struct {
+type compositeAction struct {
 	Runs struct{ Steps []struct{ Name, Run string } }
 }
 
-func readGoComposite(t *testing.T, path string) goComposite {
+func readCompositeAction(t *testing.T, path string) compositeAction {
 	t.Helper()
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var action goComposite
+	var action compositeAction
 	if err := yaml.Unmarshal(data, &action); err != nil {
 		t.Fatal(err)
 	}
 	return action
 }
 func TestGoFormattingRejectsDiffAndToolFailure(t *testing.T) {
-	action := readGoComposite(t, "../go-format/action.yml")
+	action := readCompositeAction(t, "../go-format/action.yml")
 	for _, tc := range []struct {
 		name, output, status string
 		pass                 bool
@@ -49,7 +49,7 @@ func TestGoFormattingRejectsDiffAndToolFailure(t *testing.T) {
 	}
 }
 func TestGoVulnerabilityScanUsesNativeToolAndBuildTags(t *testing.T) {
-	action := readGoComposite(t, "../go-vulncheck/action.yml")
+	action := readCompositeAction(t, "../go-vulncheck/action.yml")
 	dir := t.TempDir()
 	log := filepath.Join(dir, "calls")
 	stub := "#!/bin/sh\nif [ \"$1\" = env ]; then printf 'amd64\\n'; else printf '%s|%s\\n' \"$GOARCH\" \"$*\" >> \"$SCAN_LOG\"; fi\n"

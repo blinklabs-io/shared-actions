@@ -12,6 +12,18 @@ For branch protection, require the `build` check for each configured
 architecture under the caller job. A failed pre-build check makes those checks
 fail before checkout or image building.
 
+## Docker publishing builds
+
+The image-only and Go binary publishers use the same native image build
+action on Ubuntu 26.04 AMD64 and Ubuntu 24.04 ARM64. It sets up Buildx, keeps the
+architecture-specific publishing cache, and reports a validated image digest.
+The common manifest action joins those digests under the registry tags supplied
+by each publisher. Release triggers, authentication, attestations, and tag
+promotion stay in the caller.
+
+The publisher build action defaults to a local OCI export. The pilot workflow
+verifies the digest and Linux architecture of those archives on both runners.
+
 ## Flutter APK builds
 
 The [Flutter workflow](../.github/workflows/reuseable-flutter.yml) accepts an

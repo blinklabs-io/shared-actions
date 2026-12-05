@@ -9,6 +9,7 @@ import (
 )
 
 func TestImageManifestsUseCurrentBuildDigests(t *testing.T) {
+	shared := readCompositeAction(t, "../docker-publish-manifest/action.yml").Runs.Steps[0].Run
 	for _, file := range []string{"reuseable-publish.yml", "reuseable-publish-docker-multiarch.yml"} {
 		wf := readReusableWorkflow(t, "../.github/workflows/"+file)
 		builds, manifest := []string{"build-amd64", "build-arm64"}, "multi-arch-manifest"
@@ -23,7 +24,7 @@ func TestImageManifestsUseCurrentBuildDigests(t *testing.T) {
 			}
 			pushFound := false
 			for _, step := range job.Steps {
-				pushFound = pushFound || (step.ID == "push" && strings.HasPrefix(step.Uses, "docker/build-push-action@"))
+				pushFound = pushFound || (step.ID == "push" && step.Uses == "$/docker-publish-build" && step.With["publish"] == "true")
 			}
 			if !pushFound {
 				t.Errorf("%s/%s output references a missing image build", file, build)
@@ -36,8 +37,20 @@ func TestImageManifestsUseCurrentBuildDigests(t *testing.T) {
 				bindings = append(bindings, "${{ needs."+build+".outputs.extra-digest }}", "sha256:"+strings.Repeat([]string{"c", "d"}[index], 64))
 			}
 		}
+		var sharedManifests int
 		for _, step := range wf.Jobs[manifest].Steps {
-			if !strings.Contains(step.Run, "docker buildx imagetools create") {
+			script := step.Run
+			if step.Uses == "$/docker-publish-manifest" {
+				sharedManifests++
+				script = shared
+				for index, arch := range []string{"amd64", "arm64"} {
+					want := "${{ needs." + builds[index] + ".outputs.digest }}"
+					if step.With[arch+"-digest"] != want {
+						t.Errorf("%s/%s must use %s for %s", file, step.Name, want, arch)
+					}
+				}
+			}
+			if !strings.Contains(script, "docker buildx imagetools create") {
 				continue
 			}
 			for _, invalid := range []string{"", "missing amd64", "invalid arm64"} {
@@ -65,7 +78,12 @@ func TestImageManifestsUseCurrentBuildDigests(t *testing.T) {
 						}
 						env = append(env, name+"="+value)
 					}
-					cmd := exec.CommandContext(t.Context(), "bash", "-e", "-o", "pipefail", "-c", step.Run)
+					image := "ghcr.io/example/app"
+					if strings.Contains(step.Name, "dockerhub") {
+						image = "example/app"
+					}
+					env = append(env, "TAGS="+image+":1.2.3")
+					cmd := exec.CommandContext(t.Context(), "bash", "-e", "-o", "pipefail", "-c", script)
 					cmd.Env = env
 					out, err := cmd.CombinedOutput()
 					calls, readErr := os.ReadFile(callsFile)
@@ -78,10 +96,6 @@ func TestImageManifestsUseCurrentBuildDigests(t *testing.T) {
 					if err != nil || readErr != nil {
 						t.Fatalf("manifest failed: %v %v\n%s", err, readErr, out)
 					}
-					image := "ghcr.io/example/app"
-					if strings.Contains(step.Name, "dockerhub") {
-						image = "example/app"
-					}
 					letters := []string{"a", "b"}
 					if strings.HasSuffix(step.Name, "-extra") {
 						letters = []string{"c", "d"}
@@ -92,6 +106,9 @@ func TestImageManifestsUseCurrentBuildDigests(t *testing.T) {
 					}
 				})
 			}
+		}
+		if sharedManifests != 2 {
+			t.Errorf("%s must use the common manifest action for both registries", file)
 		}
 	}
 }
