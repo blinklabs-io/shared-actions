@@ -22,6 +22,7 @@ type commonGoWorkflow struct {
 		} `yaml:"workflow_call"`
 	} `yaml:"on"`
 	Jobs map[string]struct {
+		Name     string
 		RunsOn   string `yaml:"runs-on"`
 		Uses     string
 		Needs    any
@@ -50,6 +51,9 @@ func commonGoCI(t *testing.T) commonGoWorkflow {
 
 func TestCommonGoCIStages(t *testing.T) {
 	w := commonGoCI(t)
+	if w.Jobs["complete"].Name != "Go CI" {
+		t.Error("the aggregate Go CI check name must stay stable")
+	}
 	want := map[string][]string{
 		"preflight": {"validate"}, "baseline": {"validate", "preflight"}, "tests": {"validate", "baseline"},
 		"analysis": {"baseline"}, "race": {"baseline"}, "integration": {"baseline"}, "build": {"baseline"},
@@ -75,6 +79,9 @@ func TestCommonGoCIStages(t *testing.T) {
 			continue
 		}
 		job := w.Jobs[name]
+		if label, _ := job.With["stage-label"].(string); label == "" {
+			t.Errorf("%s must label its Go jobs by stage", name)
+		}
 		if job.Uses != "./.github/workflows/reuseable-go-test.yml" {
 			t.Errorf("%s must use the same-commit Go implementation", name)
 		}
@@ -334,4 +341,231 @@ func TestCommonGoCompletionRejectsFailedOrSkippedGates(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestGoCIStageSummaryExplainsSkippedJobs(t *testing.T) {
+	workflow := commonGoCI(t)
+	script := workflow.Jobs["complete"].Steps[1].Run
+	output := filepath.Join(t.TempDir(), "summary")
+	cmd := exec.CommandContext(t.Context(), "bash", "-e", "-c", script)
+	cmd.Env = append(os.Environ(),
+		"GITHUB_STEP_SUMMARY="+output,
+		`RESULTS={"validate":{"result":"success"},"preflight":{"result":"failure"},"baseline":{"result":"skipped"},"tests":{"result":"skipped"},"analysis":{"result":"skipped"},"race":{"result":"skipped"},"integration":{"result":"skipped"},"build":{"result":"skipped"}}`,
+		"HAS_TESTS=false", "ANALYSIS_ENABLED=true", "RACE_ENABLED=true", "INTEGRATION_ENABLED=false", "BUILD_ENABLED=false",
+	)
+	if data, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("run CI stage summary: %v\n%s", err, data)
+	}
+	summary, err := os.ReadFile(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"| Formatting and module integrity | failure |",
+		"| Race tests | skipped (blocked by Formatting and module integrity) |",
+		"| Additional Go tests | skipped (disabled) |",
+		"| " + workflow.Jobs["baseline"].With["stage-label"].(string) + " | skipped (blocked by Formatting and module integrity) |",
+		"| " + workflow.Jobs["tests"].With["stage-label"].(string) + " | skipped (no remaining matrix entries) |",
+	} {
+		if !strings.Contains(string(summary), want) {
+			t.Errorf("summary is missing %q:\n%s", want, summary)
+		}
+	}
+}
+
+func TestGoCIFailureSummaryPreservesFailureAndNamesPackage(t *testing.T) {
+	workflow := readReusableWorkflow(t, "../.github/workflows/reuseable-go-test.yml")
+	var unitTest, raceTest, report string
+	for _, step := range workflow.Jobs["go-test"].Steps {
+		switch step.Name {
+		case "go-test":
+			unitTest = step.Run
+		case "go-test-race":
+			raceTest = step.Run
+		case "Summarize failed Go checks":
+			report = step.Run
+		}
+	}
+	if unitTest == "" || raceTest == "" || report == "" {
+		t.Fatal("Go test or failure reporter is missing")
+	}
+	capture, err := filepath.Abs("../go-ci-capture/capture.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name     string
+		body     string
+		want     []string
+		exitCode int
+		blockLog bool
+		wantTail string
+		flags    string
+		console  string
+	}{
+		{
+			name: "plain timeout",
+			body: `for test in 1 2 3 4 5 6 7 8 9 10 11 12 13; do printf '%s\n' "--- FAIL: Test$test"; done
+printf '%s\n' 'panic: test timed out after 10m0s' 'FAIL example.com/project/conformance 600s' '<img src=untrusted>'
+exit 7`,
+			want:     []string{"Go test timed out", "example.com/project/conformance"},
+			exitCode: 7,
+		},
+		{
+			name: "JSON race report",
+			body: `printf '%s\n' '{"Action":"output","Package":"example.com/project/conformance","Output":"WARNING: DATA RACE\n"}' '{"Action":"fail","Package":"example.com/project/conformance","Test":"TestReader/subtest"}' '{"Action":"fail","Package":"example.com/project/conformance"}' '<img src=untrusted>'
+exit 7`,
+			want:     []string{"Go detected a data race", "example.com/project/conformance", "TestReader/subtest"},
+			exitCode: 7,
+		},
+		{
+			name:     "unterminated package failure",
+			body:     "printf '%s' 'FAIL example.com/project/unterminated 1s'\nexit 7",
+			want:     []string{"example.com/project/unterminated"},
+			exitCode: 7,
+			wantTail: "FAIL example.com/project/unterminated 1s",
+		},
+		{
+			name:     "plain compile failure",
+			want:     []string{"Package: `example.com/compile-failure`", "Test package failed to compile."},
+			exitCode: 1,
+			console:  "FAIL\texample.com/compile-failure [build failed]",
+		},
+		{
+			name:     "JSON compile failure",
+			want:     []string{"Package: `example.com/compile-failure`", "Test package failed to compile."},
+			exitCode: 1,
+			flags:    "-json",
+			console:  `"Action":"build-fail"`,
+		},
+		{
+			name:     "passing test with unavailable diagnostics",
+			body:     `printf '%s\n' 'ok example.com/project 1s'`,
+			blockLog: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			if tc.blockLog {
+				if err := os.Mkdir(filepath.Join(tmp, "go-ci-test.log"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			script, outcome, failure := raceTest, "RACE_RESULT=failure", "Go race tests failed."
+			if tc.body != "" {
+				if err := os.WriteFile(filepath.Join(tmp, "go"), []byte("#!/bin/sh\n"+tc.body+"\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				script, outcome, failure = unitTest, "UNIT_RESULT=failure", "Go tests failed."
+				for name, contents := range map[string]string{
+					"go.mod":    "module example.com/compile-failure\n\ngo 1.26\n",
+					"broken.go": "package fixture\n\nvar _ = missingSymbol\n",
+				} {
+					if err := os.WriteFile(filepath.Join(tmp, name), []byte(contents), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			run := exec.CommandContext(t.Context(), "bash", "-e", "-c", script)
+			run.Dir = tmp
+			run.Env = append(os.Environ(),
+				"PATH="+tmp+string(os.PathListSeparator)+os.Getenv("PATH"),
+				"RUNNER_TEMP="+tmp, "GO_CI_CAPTURE="+capture, "TEST_PACKAGES=./...",
+				"GOWORK=off", "GOTOOLCHAIN=local", "GOFLAGS=", "TEST_FLAGS="+tc.flags,
+			)
+			data, err := run.CombinedOutput()
+			code := 0
+			if err != nil {
+				exit, ok := err.(*exec.ExitError)
+				if !ok {
+					t.Fatal(err)
+				}
+				code = exit.ExitCode()
+			}
+			if code != tc.exitCode {
+				t.Fatalf("go test exit code %d, want %d:\n%s", code, tc.exitCode, data)
+			}
+			if tc.console != "" && !strings.Contains(string(data), tc.console) {
+				t.Fatalf("go test did not emit the expected compile diagnostic %q:\n%s", tc.console, data)
+			}
+			if tc.wantTail != "" && !strings.HasSuffix(string(data), tc.wantTail) {
+				t.Fatalf("capture changed the unterminated console output: %q", data)
+			}
+			if code == 0 {
+				if !strings.Contains(string(data), "ok example.com/project") {
+					t.Fatalf("unavailable capture hid Go output:\n%s", data)
+				}
+				return
+			}
+
+			output := filepath.Join(tmp, "summary")
+			summarize := exec.CommandContext(t.Context(), "bash", "-e", "-c", report)
+			summarize.Env = append(os.Environ(), "RUNNER_TEMP="+tmp, outcome,
+				"GITHUB_STEP_SUMMARY="+output, "GITHUB_SERVER_URL=https://github.com",
+				"GITHUB_REPOSITORY=example/project", "GITHUB_RUN_ID=123", "CHECK_RUN_ID=456",
+			)
+			if data, err := summarize.CombinedOutput(); err != nil {
+				t.Fatalf("run CI failure summary: %v\n%s", err, data)
+			}
+			summary, err := os.ReadFile(output)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range append(tc.want, failure, "/actions/runs/123/job/456") {
+				if !strings.Contains(string(summary), want) {
+					t.Errorf("summary is missing %q:\n%s", want, summary)
+				}
+			}
+			if strings.Contains(string(summary), "untrusted") {
+				t.Fatalf("Go test output escaped into the summary:\n%s", summary)
+			}
+		})
+	}
+}
+
+func TestGoCIFailureSummaryNamesOptionalChecks(t *testing.T) {
+	workflow := readReusableWorkflow(t, "../.github/workflows/reuseable-go-test.yml")
+	steps := workflow.Jobs["go-test"].Steps
+	stepIDs := make(map[string]string, len(steps))
+	for _, step := range steps {
+		stepIDs[step.Name] = step.ID
+	}
+	for _, report := range steps {
+		if report.Name != "Summarize failed Go checks" {
+			continue
+		}
+		for _, tc := range []struct {
+			step, env, detail string
+		}{
+			{"Check go.mod is tidy", "TIDY_LEGACY_RESULT", "Module tidiness check failed."},
+			{"Check prepared module tidiness", "TIDY_RESULT", "Module tidiness check failed."},
+			{"Check formatting", "FORMAT_RESULT", "Go formatting check failed."},
+			{"go-test-extra", "EXTRA_TEST_RESULT", "Additional Go tests failed."},
+			{"Test additional Go modules", "MODULE_TEST_RESULT", "Go tests in an additional module failed."},
+		} {
+			t.Run(tc.step, func(t *testing.T) {
+				id := stepIDs[tc.step]
+				if id == "" || report.Env[tc.env] != "${{ steps."+id+".outcome }}" {
+					t.Errorf("reporter does not read the outcome of %s", tc.step)
+				}
+				tmp := t.TempDir()
+				output := filepath.Join(tmp, "summary")
+				cmd := exec.CommandContext(t.Context(), "bash", "-e", "-c", report.Run)
+				cmd.Env = append(os.Environ(), "RUNNER_TEMP="+tmp, "GITHUB_STEP_SUMMARY="+output, tc.env+"=failure")
+				if data, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("run CI failure summary: %v\n%s", err, data)
+				}
+				summary, err := os.ReadFile(output)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(string(summary), tc.detail) {
+					t.Errorf("summary is missing %q:\n%s", tc.detail, summary)
+				}
+			})
+		}
+		return
+	}
+	t.Fatal("failure reporter is missing")
 }

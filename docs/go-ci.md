@@ -33,8 +33,8 @@ flowchart TD
 ```
 
 A failed gate prevents later stages from starting. In the baseline, vet and
-lint run before normal tests; failures prevent those tests from starting. The fast gate does not start
-service containers or compile application binaries. The baseline uses one Go
+lint run before normal tests; failures prevent those tests from starting. Formatting and module integrity run without service containers or application
+binary builds. The baseline uses one Go
 version and Linux runner, covering the configured architectures. Its test
 results count toward coverage: the remaining matrix excludes those completed
 combinations, and an empty remainder is skipped.
@@ -74,6 +74,21 @@ need an additional identical `go build`. Preparation can still build an
 executable when tests actually launch it; that requirement belongs in the
 caller's preparation setting. Release artifacts are produced by the release
 workflow; the CI build checks do not publish or upload binaries.
+
+## Reading and rerunning checks
+
+The workflow run summary lists stage results and identifies skipped gates.
+Failing test jobs add the affected package, recognized failure details, and a
+link to the job log. Job labels identify the stage, module, Go version,
+architecture selection, and runner. Audit downstream requirements that depend
+on individual job names before adopting a new revision. The aggregate check
+keeps the `Go CI` name.
+
+For the same commit, **Re-run failed jobs** reuses successful jobs from the
+previous attempt and runs failed jobs and their dependents. New commits need
+their own check results. The `setup-go-cache` input defaults to `true` and
+controls Go module and build caching. Set it to `false` to run without
+the shared cache. Cache hits can speed up fresh checks.
 
 ## Matrices and preparation
 

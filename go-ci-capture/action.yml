@@ -1,0 +1,12 @@
+name: Locate Go CI output capture
+description: Expose the shared capture script to stages that run Go tests.
+outputs:
+  script:
+    description: Absolute path to the capture script.
+    value: ${{ steps.locate.outputs.script }}
+runs:
+  using: composite
+  steps:
+    - id: locate
+      shell: bash
+      run: printf 'script=%s/capture.sh\n' "$GITHUB_ACTION_PATH" >> "$GITHUB_OUTPUT"
