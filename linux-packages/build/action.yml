@@ -1,0 +1,29 @@
+name: Build Linux packages
+description: Build unsigned native DEB or RPM packages without publication credentials.
+inputs:
+  config:
+    description: Checkout-relative product package configuration JSON.
+    required: true
+  format:
+    description: deb or rpm.
+    required: true
+  architecture:
+    description: Native Go architecture, amd64 or arm64.
+    required: true
+  version:
+    description: Stable version without a v prefix, or 0.0.0 for CI.
+    required: true
+  output:
+    description: New output directory.
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        CONFIG: ${{ inputs.config }}
+        FORMAT: ${{ inputs.format }}
+        ARCHITECTURE: ${{ inputs.architecture }}
+        VERSION: ${{ inputs.version }}
+        OUTPUT: ${{ inputs.output }}
+      run: python3 "$GITHUB_ACTION_PATH/../build.py" "$CONFIG" "$FORMAT" "$ARCHITECTURE" "$VERSION" "$OUTPUT"

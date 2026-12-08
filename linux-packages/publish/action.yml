@@ -1,0 +1,84 @@
+name: Publish signed Linux repositories
+description: Verify stable package artifacts, sign RPMs and repository metadata, and reconcile static repositories.
+inputs:
+  config:
+    description: JSON destination and source allowlist configuration.
+    required: true
+  signing-key:
+    description: Armored OpenPGP secret signing subkey from the caller environment.
+    required: true
+  signing-passphrase:
+    description: Signing subkey passphrase from the caller environment.
+    required: true
+  app-id:
+    description: Read-only source GitHub App ID.
+    required: true
+  app-private-key:
+    description: Read-only source GitHub App private key.
+    required: true
+  source-repositories:
+    description: Newline-separated source repositories in the caller organization.
+    required: true
+  r2-access-key-id:
+    description: Bucket-scoped R2 access key ID.
+    required: true
+  r2-secret-access-key:
+    description: Bucket-scoped R2 secret access key.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Require private default-branch publication
+      shell: bash
+      env:
+        PRIVATE: ${{ github.event.repository.private }}
+        REF: ${{ github.ref }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        EVENT: ${{ github.event_name }}
+      run: |
+        if [[ "$PRIVATE" != true || "$REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
+          echo '::error::publication requires a private default-branch caller' >&2
+          exit 1
+        fi
+        case "$EVENT" in
+          schedule|workflow_dispatch) ;;
+          *) echo '::error::publication requires a scheduled or manual event' >&2; exit 1 ;;
+        esac
+    - name: Install repository tools
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y apt-utils createrepo-c rpm gnupg awscli
+        aws --version
+    - name: Read source artifacts
+      id: app
+      uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      with:
+        app-id: ${{ inputs.app-id }}
+        private-key: ${{ inputs.app-private-key }}
+        owner: ${{ github.repository_owner }}
+        repositories: ${{ inputs.source-repositories }}
+        permission-contents: read
+        permission-actions: read
+        permission-attestations: read
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ steps.app.outputs.token }}
+        AWS_ACCESS_KEY_ID: ${{ inputs.r2-access-key-id }}
+        AWS_SECRET_ACCESS_KEY: ${{ inputs.r2-secret-access-key }}
+        AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+        AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+        AWS_EC2_METADATA_DISABLED: 'true'
+        PACKAGE_CONFIG: ${{ inputs.config }}
+        PACKAGE_SIGNING_KEY: ${{ inputs.signing-key }}
+        PACKAGE_SIGNING_PASSPHRASE: ${{ inputs.signing-passphrase }}
+      run: |
+        set -euo pipefail
+        umask 077
+        material=$(mktemp -d "$RUNNER_TEMP/linux-repository.XXXXXXXX")
+        trap 'rm -rf "$material"' EXIT
+        printf '%s' "$PACKAGE_CONFIG" > "$material/config.json"
+        printf '%s' "$PACKAGE_SIGNING_KEY" > "$material/key.asc"
+        printf '%s' "$PACKAGE_SIGNING_PASSPHRASE" > "$material/passphrase"
+        unset PACKAGE_SIGNING_KEY PACKAGE_SIGNING_PASSPHRASE
+        python3 "$GITHUB_ACTION_PATH/../publish.py" "$material/config.json" "$material/key.asc" "$material/passphrase"

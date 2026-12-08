@@ -23,6 +23,13 @@ paths:
   .github/workflows/reuseable-publish-desktop.yml:
     ignore:
       - 'specifying action "\$/macos-release" in invalid format because ref is missing'
+      - 'reusable workflow call.*\$/\.github/workflows/reuseable-build-linux-packages.yml'
+  .github/workflows/reuseable-build-linux-packages.yml:
+    ignore:
+      - 'specifying action "\$/linux-packages/(build|verify)" in invalid format because ref is missing'
+  .github/workflows/reuseable-publish-linux-repositories.yml:
+    ignore:
+      - 'specifying action "\$/linux-packages/publish" in invalid format because ref is missing'
   .github/workflows/reuseable-test-macos-release.yml:
     ignore:
       - 'specifying action "\$/macos-release" in invalid format because ref is missing'

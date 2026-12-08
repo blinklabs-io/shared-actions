@@ -1,0 +1,94 @@
+name: Build Linux packages
+
+on:
+  workflow_call:
+    inputs:
+      config:
+        description: Checkout-relative package configuration JSON.
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        architecture: [amd64, arm64]
+        format: [deb, rpm]
+    runs-on: ${{ matrix.architecture == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: 1.26.x
+          check-latest: true
+      - name: Install packager
+        run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.0
+      - name: Resolve package version
+        id: version
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          if [[ "$REF" =~ ^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "version=${REF#refs/tags/v}" >> "$GITHUB_OUTPUT"
+            echo 'publishable=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'version=0.0.0' >> "$GITHUB_OUTPUT"
+            echo 'publishable=false' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: $/linux-packages/build
+        with:
+          config: ${{ inputs.config }}
+          format: ${{ matrix.format }}
+          architecture: ${{ matrix.architecture }}
+          version: ${{ steps.version.outputs.version }}
+          output: dist/linux-packages
+      - name: Attest package inputs
+        if: steps.version.outputs.publishable == 'true'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/linux-packages/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-packages-${{ matrix.format }}-${{ matrix.architecture }}
+          path: dist/linux-packages/
+          if-no-files-found: error
+          retention-days: 90
+  verify:
+    needs: build
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        architecture: [amd64, arm64]
+        image: ['debian:12', 'debian:13', 'ubuntu:24.04', 'ubuntu:26.04', 'rockylinux:9', 'rockylinux:10', 'fedora:44', 'fedora:45']
+    runs-on: ${{ matrix.architecture == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
+    steps:
+      - name: Select package format
+        id: format
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          case "$IMAGE" in
+            debian:*|ubuntu:*) echo 'format=deb' >> "$GITHUB_OUTPUT" ;;
+            *) echo 'format=rpm' >> "$GITHUB_OUTPUT" ;;
+          esac
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-packages-${{ steps.format.outputs.format }}-${{ matrix.architecture }}
+          path: packages
+      - uses: $/linux-packages/verify
+        with:
+          bundle: packages
+          image: ${{ matrix.image }}

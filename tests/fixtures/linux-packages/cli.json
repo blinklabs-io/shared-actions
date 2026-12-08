@@ -1,0 +1,10 @@
+{
+  "name": "package-fixture",
+  "arch": "${GOARCH}",
+  "version": "${PACKAGE_VERSION}",
+  "release": "${PACKAGE_RELEASE}",
+  "maintainer": "Fixture <fixture@example.test>",
+  "description": "CLI package test fixture",
+  "license": "MIT",
+  "contents": [{"src": "${BINARY_DIR}/package-fixture", "dst": "/usr/bin/package-fixture"}]
+}
