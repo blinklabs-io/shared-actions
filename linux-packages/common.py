@@ -43,6 +43,22 @@ def write_json(path: Path, value: Any) -> None:
     path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n")
 
 
+def state_directories(data: dict[str, Any]) -> list[str]:
+    paths = data.get("state_directories", [".config/" + data["cli_binary"]])
+    if not isinstance(paths, list) or not paths:
+        raise ValueError("state_directories must be a nonempty list")
+    for path in paths:
+        if (
+            not isinstance(path, str)
+            or not re.fullmatch(r"[A-Za-z0-9._/-]+", path)
+            or Path(path).is_absolute()
+            or not Path(path).parts
+            or ".." in Path(path).parts
+        ):
+            raise ValueError("invalid user state directory")
+    return paths
+
+
 def contained(root: Path, value: str) -> Path:
     path = Path(value)
     if path.is_absolute() or ".." in path.parts:
@@ -67,13 +83,7 @@ def validate_manifest(data: dict[str, Any]) -> None:
     for field in ("cli_binary", "desktop_binary"):
         if not NAME.fullmatch(data.get(field, "")):
             raise ValueError("invalid executable name")
-    for path in data.get("state_directories", [".config/" + data["cli_binary"]]):
-        if (
-            not re.fullmatch(r"[A-Za-z0-9._/-]+", path)
-            or Path(path).is_absolute()
-            or ".." in Path(path).parts
-        ):
-            raise ValueError("invalid user state directory")
+    state_directories(data)
     seen = set()
     files = data.get("files", [])
     if not files:

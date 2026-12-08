@@ -13,6 +13,7 @@ import tempfile
 import urllib.parse
 import zipfile
 from pathlib import Path
+from collections.abc import Callable
 from typing import Any
 
 from common import (
@@ -28,12 +29,16 @@ from common import (
 )
 
 
-def github(path: str, pages: bool = False) -> Any:
+def github(path: str, pages: bool = False, collection: str | None = None) -> Any:
     args = ["gh", "api", path]
     if pages:
         args += ["--paginate", "--slurp"]
     result = json.loads(run(*args))
-    return [item for page in result for item in page] if pages else result
+    return (
+        [item for page in result for item in (page[collection] if collection else page)]
+        if pages
+        else result
+    )
 
 
 def unpack(archive: Path, target: Path) -> None:
@@ -115,15 +120,38 @@ class Store:
             args += ["--metadata", json.dumps(metadata)]
         self.call(*args)
 
+    def delete_root(self, key: str) -> None:
+        allowed = {"apt/dists/stable/" + name for name in ("Release", "Release.gpg", "InRelease")}
+        allowed.update(
+            "apt/dists/stable/main/binary-" + arch + "/" + name
+            for arch in ("amd64", "arm64")
+            for name in ("Packages", "Packages.gz")
+        )
+        allowed.update(
+            "yum/stable/" + arch + "/repodata/" + name
+            for arch in ("x86_64", "aarch64")
+            for name in ("repomd.xml", "repomd.xml.asc")
+        )
+        if key not in allowed:
+            raise ValueError("rollback may delete only mutable repository roots")
+        self.call("delete-object", "--key", key)
 
-def advance_roots(store: Store, files: list[tuple[str, Path]], root: Path) -> None:
+
+def advance_roots(
+    store: Store,
+    files: list[tuple[str, Path]],
+    root: Path,
+    verify_public: Callable[[], None] | None = None,
+) -> None:
     """Restore the last valid roots if a multi-object publication is interrupted."""
-    previous = []
+    previous: list[tuple[str, Path | None]] = []
     for index, (key, _) in enumerate(files):
         if store.head(key) is not None:
             saved = root / f"previous-root-{index}"
             store.get(key, saved)
             previous.append((key, saved))
+        else:
+            previous.append((key, None))
     try:
         for key, source in files:
             for attempt in range(3):
@@ -137,9 +165,31 @@ def advance_roots(store: Store, files: list[tuple[str, Path]], root: Path) -> No
                 except (RuntimeError, ValueError):
                     if attempt == 2:
                         raise
-    except (RuntimeError, ValueError):
-        for key, source in previous:
-            store.put(key, source, immutable=False)
+        if verify_public is not None:
+            verify_public()
+    except (RuntimeError, ValueError) as failure:
+        failed_restores = []
+        for key, previous_source in previous:
+            for attempt in range(3):
+                try:
+                    if previous_source is None:
+                        store.delete_root(key)
+                        if store.head(key) is not None:
+                            raise ValueError("new root still exists after rollback")
+                    else:
+                        store.put(key, previous_source, immutable=False)
+                        check = root / "rollback-readback"
+                        store.get(key, check)
+                        if digest(check) != digest(previous_source):
+                            raise ValueError("restored root differs from its saved contents")
+                    break
+                except (RuntimeError, ValueError) as restore_error:
+                    if attempt == 2:
+                        failed_restores.append(key + ": " + str(restore_error))
+        if failed_restores:
+            raise RuntimeError(
+                str(failure) + "; rollback failures: " + "; ".join(failed_restores)
+            ) from failure
         raise
 
 
@@ -149,18 +199,24 @@ def source_bundles(spec: dict[str, Any], release: dict[str, Any], root: Path) ->
     commit = ref["sha"]
     runs = github(
         f"repos/{repo}/actions/workflows/{spec['producer_workflow']}/runs"
-        f"?head_sha={commit}&event=push&status=success&per_page=100"
+        f"?head_sha={commit}&event=push&status=success&per_page=100",
+        pages=True,
+        collection="workflow_runs",
     )
-    candidates = [r for r in runs["workflow_runs"] if r["head_branch"] == tag]
+    candidates = [r for r in runs if r["head_branch"] == tag]
     if not candidates:
         raise ValueError("no successful stable-tag package producer for " + tag)
     producer = max(candidates, key=lambda r: r["id"])
-    artifacts = github(f"repos/{repo}/actions/runs/{producer['id']}/artifacts?per_page=100")
+    artifacts = github(
+        f"repos/{repo}/actions/runs/{producer['id']}/artifacts?per_page=100",
+        pages=True,
+        collection="artifacts",
+    )
     paths = []
     for fmt in ("deb", "rpm"):
         for arch in ("amd64", "arm64"):
             name = f"linux-packages-{fmt}-{arch}"
-            matches = [a for a in artifacts["artifacts"] if a["name"] == name and not a["expired"]]
+            matches = [a for a in artifacts if a["name"] == name and not a["expired"]]
             if len(matches) != 1:
                 raise ValueError("missing, ambiguous, or expired package artifact: " + name)
             artifact = matches[0]
@@ -173,6 +229,7 @@ def source_bundles(spec: dict[str, Any], release: dict[str, Any], root: Path) ->
                 )
             bundle = root / name
             unpack(archive, bundle)
+            archive.unlink()
             manifest = read_json(bundle / "manifest.json")
             verify_bundle(bundle, manifest)
             if (
@@ -282,7 +339,7 @@ class Signer:
             "--define",
             "__gpg /usr/bin/gpg",
             "--define",
-            "_gpg_sign_cmd_extra_args --pinentry-mode loopback --passphrase-file "
+            "_gpg_sign_cmd_extra_args --batch --pinentry-mode loopback --passphrase-file "
             + str(self.passphrase),
             "--addsign",
             str(path),
@@ -397,7 +454,9 @@ def stage(store: Store, signer: Signer, bundles: list[Path], root: Path) -> None
                     }
                 )
                 store.put(key, path, metadata=metadata)
-            packages.append({**item, "key": key, "sha256": digest(path)})
+            packages.append(
+                {**item, "key": key, "sha256": digest(path), "size": path.stat().st_size}
+            )
     inventory["files"] = packages
     record = root / "inventory.json"
     write_json(record, inventory)
@@ -416,6 +475,7 @@ def indexes(
 ) -> None:
     tree = root / "repository"
     tree.mkdir()
+    entries: dict[str, dict[str, Any]] = {}
     for number, key in enumerate(store.keys("inventory/")):
         if not re.fullmatch(r"inventory/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/v[0-9.]+\.json", key):
             raise ValueError("unexpected inventory key")
@@ -445,17 +505,38 @@ def indexes(
             ) + item["file"]
             if item["key"] != expected:
                 raise ValueError("invalid inventory package key")
-            target = tree / expected
-            store.get(expected, target)
-            if digest(target) != item["sha256"]:
-                raise ValueError("stored package digest mismatch")
-            if item["format"] == "rpm":
-                signer.verify_rpm(target)
-    if not (tree / "apt/pool").exists():
+            if not isinstance(item.get("size"), int) or not 0 < item["size"] <= 1024**3:
+                raise ValueError("invalid authenticated package size")
+            if expected in entries:
+                raise ValueError("package occurs in multiple release inventories")
+            entries[expected] = item
+    if not entries:
         return
     apt = tree / "apt"
     stable = apt / "dists/stable"
+
+    def download_group(fmt: str, arch: str) -> None:
+        selected = [p for p in entries.values() if p["format"] == fmt and p["arch"] == arch]
+        # Retain one format/architecture at a time, reserving room for generated
+        # metadata and rollback snapshots. Large repositories need a larger runner.
+        budget = shutil.disk_usage(root).free * 3 // 4
+        if sum(p["size"] for p in selected) > budget:
+            raise ValueError(
+                "index group exceeds scratch budget; provision a larger publisher runner"
+            )
+        for item in selected:
+            metadata = store.head(item["key"])
+            if metadata is None or metadata.get("ContentLength") != item["size"]:
+                raise ValueError("stored package size differs from authenticated inventory")
+            target = tree / item["key"]
+            store.get(item["key"], target)
+            if target.stat().st_size != item["size"] or digest(target) != item["sha256"]:
+                raise ValueError("stored package digest mismatch")
+            if fmt == "rpm":
+                signer.verify_rpm(target)
+
     for arch in ("amd64", "arm64"):
+        download_group("deb", arch)
         folder = stable / "main" / ("binary-" + arch)
         folder.mkdir(parents=True)
         contents = run("apt-ftparchive", "-a", arch, "packages", "pool", cwd=apt) + "\n"
@@ -467,6 +548,7 @@ def indexes(
             by_hash = folder / "by-hash/SHA256" / digest(path)
             by_hash.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(path, by_hash)
+        shutil.rmtree(apt / "pool")
     expiry = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=7)).strftime(
         "%a, %d %b %Y %H:%M:%S +0000"
     )
@@ -498,11 +580,13 @@ def indexes(
     signer.sign(release, clear=True)
     detached = signer.sign(release)
     detached.rename(release.with_suffix(".gpg"))
-    for arch in ("x86_64", "aarch64"):
-        repo = tree / "yum/stable" / arch
+    for arch, rpm_arch in (("amd64", "x86_64"), ("arm64", "aarch64")):
+        download_group("rpm", arch)
+        repo = tree / "yum/stable" / rpm_arch
         if repo.exists():
             run("createrepo_c", "--checksum", "sha256", "--unique-md-filenames", str(repo))
             signer.sign(repo / "repodata/repomd.xml")
+            shutil.rmtree(repo / "Packages")
     # Preserve every previous metadata object. Only roots and non-hash indexes change.
     mutable = []
     for path in sorted(tree.rglob("*")):
@@ -522,11 +606,19 @@ def indexes(
         "repomd.xml": 3,
         "InRelease": 4,
     }
-    advance_roots(store, sorted(mutable, key=lambda p: order.get(p[1].name, 0)), root)
     store.put("keys/blinklabs-packages.asc", signer.public, immutable=False)
-    if public_url is not None:
+
+    def verify_public() -> None:
+        if public_url is None:
+            return
         for _, path in mutable:
-            if path.name not in ("InRelease", "repomd.xml", "repomd.xml.asc"):
+            if path.name not in (
+                "InRelease",
+                "Release",
+                "Release.gpg",
+                "repomd.xml",
+                "repomd.xml.asc",
+            ):
                 continue
             key = str(path.relative_to(tree))
             received = root / "public-readback"
@@ -552,6 +644,10 @@ def indexes(
                 if attempt == 2:
                     raise ValueError("public repository root is stale or differs from publication")
 
+    advance_roots(
+        store, sorted(mutable, key=lambda p: order.get(p[1].name, 0)), root, verify_public
+    )
+
 
 def reconcile(config: dict[str, Any], key: Path, passphrase: Path) -> None:
     specs = config["repositories"]
@@ -565,14 +661,31 @@ def reconcile(config: dict[str, Any], key: Path, passphrase: Path) -> None:
             raise ValueError("since must be a canonical UTC timestamp")
         if not re.fullmatch(r"[A-Za-z0-9_.-]+\.ya?ml", spec["producer_workflow"]):
             raise ValueError("producer_workflow must be a workflow filename")
+        if github(f"repos/{spec['repository']}").get("private") is not False:
+            raise ValueError("public package repositories accept only public source repositories")
     if not re.fullmatch(r"https://[A-Za-z0-9.-]+", config["public_url"]):
         raise ValueError("public_url must be an HTTPS origin without a path")
     store = Store(config["bucket"], config["endpoint"])
+    if not store.keys("inventory/"):
+        roots = ["apt/dists/stable/InRelease", "apt/dists/stable/Release"] + [
+            "yum/stable/" + arch + "/repodata/repomd.xml" for arch in ("x86_64", "aarch64")
+        ]
+        if any(store.head(root) is not None for root in roots):
+            raise ValueError(
+                "existing repository roots require an authenticated inventory migration"
+            )
     with tempfile.TemporaryDirectory(prefix="linux-repository-") as temp:
         root = Path(temp)
         with signing(root, key, config["fingerprint"], passphrase) as signer:
+            failures = []
             for spec in specs:
-                releases = github(f"repos/{spec['repository']}/releases?per_page=100", pages=True)
+                try:
+                    releases = github(
+                        f"repos/{spec['repository']}/releases?per_page=100", pages=True
+                    )
+                except (RuntimeError, ValueError) as error:
+                    failures.append(spec["repository"] + ": " + str(error))
+                    continue
                 for release in sorted(releases, key=lambda x: x["published_at"] or ""):
                     if (
                         release["draft"]
@@ -585,10 +698,26 @@ def reconcile(config: dict[str, Any], key: Path, passphrase: Path) -> None:
                     inventory = f"inventory/{spec['repository']}/{release['tag_name']}.json"
                     if store.head(inventory) is not None:
                         continue
-                    work = root / (spec["repository"].replace("/", "-") + release["tag_name"])
-                    work.mkdir()
-                    stage(store, signer, source_bundles(spec, release, work), work)
+                    try:
+                        with tempfile.TemporaryDirectory(dir=root, prefix="release-") as work:
+                            stage(
+                                store, signer, source_bundles(spec, release, Path(work)), Path(work)
+                            )
+                    except Exception as error:
+                        # Report any failed new input after refreshing committed
+                        # releases; index authentication/publication still fail closed.
+                        failures.append(
+                            spec["repository"]
+                            + " "
+                            + release["tag_name"]
+                            + ": "
+                            + type(error).__name__
+                            + ": "
+                            + str(error)
+                        )
             indexes(store, signer, root, specs, config["public_url"])
+            if failures:
+                raise RuntimeError("new releases remain unpublished: " + "; ".join(failures))
 
 
 if __name__ == "__main__":

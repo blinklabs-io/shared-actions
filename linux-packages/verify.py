@@ -1,14 +1,77 @@
 """Exercise package transactions and a real tray window on disposable Linux hosts."""
 
 import argparse
+import contextlib
+import tempfile
+import time
 from pathlib import Path
 
-from common import read_json, run, verify_bundle
+from common import read_json, run, state_directories, verify_bundle
 
 TARGETS = {
     "deb": ["debian:12", "debian:13", "ubuntu:24.04", "ubuntu:26.04"],
     "rpm": ["rockylinux:9", "rockylinux:10", "fedora:44", "fedora:45"],
 }
+
+
+@contextlib.contextmanager
+def display_helper(image: str):
+    if image != "rockylinux:10":
+        yield []
+        return
+    # Rocky 10 supplies Xwayland clients but no Xvfb. Only the display server and
+    # window observer run in Debian; the package and its entire process run in Rocky.
+    with tempfile.TemporaryDirectory(prefix="package-display-") as temp:
+        shared = Path(temp)
+        shared.chmod(0o777)
+        helper = run(
+            "docker",
+            "run",
+            "--detach",
+            "--security-opt=no-new-privileges",
+            "--mount",
+            f"type=bind,src={shared},dst=/tmp/.X11-unix",
+            "--mount",
+            f"type=bind,src={shared},dst=/display",
+            "debian:12-slim",
+            "bash",
+            "-euc",
+            "apt-get update && apt-get install -y --no-install-recommends xvfb xdotool "
+            "&& exec Xvfb :99 -screen 0 1280x800x24 -ac -nolisten tcp",
+        )
+        try:
+            deadline = time.monotonic() + 180
+            while not (shared / "X99").exists():
+                if time.monotonic() >= deadline:
+                    raise RuntimeError(
+                        "display helper did not start:\n" + run("docker", "logs", helper)
+                    )
+                if run("docker", "inspect", "--format={{.State.Running}}", helper) != "true":
+                    raise RuntimeError("display helper exited:\n" + run("docker", "logs", helper))
+                time.sleep(0.2)
+            run(
+                "docker",
+                "exec",
+                "--detach",
+                helper,
+                "bash",
+                "-euc",
+                "until test -s /display/desktop-pid; do sleep 0.1; done; "
+                "DISPLAY=:99 timeout 60 xdotool search --sync --pid "
+                '"$(cat /display/desktop-pid)" && touch /display/window-found',
+            )
+            yield [
+                "--mount",
+                f"type=bind,src={shared},dst=/tmp/.X11-unix",
+                "--mount",
+                f"type=bind,src={shared},dst=/display",
+                "--env",
+                "DISPLAY=:99",
+                "--env",
+                "EXTERNAL_DISPLAY=1",
+            ]
+        finally:
+            run("docker", "rm", "--force", helper)
 
 
 def verify(bundle: Path, image: str) -> None:
@@ -24,9 +87,7 @@ def verify(bundle: Path, image: str) -> None:
     older_files = " ".join("/packages/" + x["file"] for x in manifest["upgrade_packages"])
     names = " ".join(x["name"] for x in manifest["files"])
     cli, desktop = manifest["cli_binary"], manifest["desktop_binary"]
-    states = [
-        "/home/packagecheck/" + p for p in manifest.get("state_directories", [".config/" + cli])
-    ]
+    states = ["/home/packagecheck/" + p for p in state_directories(manifest)]
     seed = " && ".join(f"mkdir -p {p} && echo keep > {p}/package-test" for p in states)
     preserved = " && ".join(f'test "$(cat {p}/package-test)" = keep' for p in states)
     if not older_files:
@@ -41,9 +102,13 @@ def verify(bundle: Path, image: str) -> None:
         reinstall = "apt-get install -y --reinstall " + files
         remove = "apt-get remove -y " + names
     else:
+        display_tools = (
+            "" if image == "rockylinux:10" else "xorg-x11-server-Xvfb xorg-x11-xauth xdotool "
+        )
         setup = ("dnf install -y epel-release && " if image.startswith("rockylinux:") else "") + (
-            "dnf install -y xorg-x11-server-Xvfb xorg-x11-xauth xdotool "
-            "dbus-daemon mesa-dri-drivers procps-ng shadow-utils && "
+            "dnf install -y "
+            + display_tools
+            + "dbus-daemon mesa-dri-drivers procps-ng shadow-utils && "
             "dnf install -y --nogpgcheck " + older_files
         )
         upgrade = "dnf upgrade -y --nogpgcheck " + files
@@ -60,7 +125,9 @@ def verify(bundle: Path, image: str) -> None:
         + " "
         + f"&& {cli} --version && ! ldd /usr/bin/{desktop} | grep 'not found' "
         + "&& su -s /bin/bash packagecheck -c "
-        + "'dbus-run-session -- xvfb-run -a bash /checks/desktop-smoke.sh' && "
+        + "'dbus-run-session -- "
+        + ("" if image == "rockylinux:10" else "xvfb-run -a ")
+        + "bash /checks/desktop-smoke.sh' && "
         + reinstall
         + " && "
         + remove
@@ -68,30 +135,32 @@ def verify(bundle: Path, image: str) -> None:
         + "&& "
         + preserved
     )
-    run(
-        "docker",
-        "run",
-        "--rm",
-        "--security-opt=no-new-privileges",
-        "--mount",
-        f"type=bind,src={bundle.resolve()},dst=/packages,readonly",
-        "--mount",
-        f"type=bind,src={Path(__file__).parent},dst=/checks,readonly",
-        "--env",
-        "DEBIAN_FRONTEND=noninteractive",
-        "--env",
-        "LIBGL_ALWAYS_SOFTWARE=1",
-        "--env",
-        "DESKTOP_BINARY=" + desktop,
-        "--env",
-        "CLI_BINARY=" + cli,
-        image,
-        "bash",
-        "-euo",
-        "pipefail",
-        "-c",
-        test,
-    )
+    with display_helper(image) as display_args:
+        run(
+            "docker",
+            "run",
+            "--rm",
+            "--security-opt=no-new-privileges",
+            "--mount",
+            f"type=bind,src={bundle.resolve()},dst=/packages,readonly",
+            "--mount",
+            f"type=bind,src={Path(__file__).parent},dst=/checks,readonly",
+            "--env",
+            "DEBIAN_FRONTEND=noninteractive",
+            "--env",
+            "LIBGL_ALWAYS_SOFTWARE=1",
+            "--env",
+            "DESKTOP_BINARY=" + desktop,
+            "--env",
+            "CLI_BINARY=" + cli,
+            *display_args,
+            image,
+            "bash",
+            "-euo",
+            "pipefail",
+            "-c",
+            test,
+        )
 
 
 if __name__ == "__main__":

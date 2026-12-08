@@ -24,6 +24,7 @@ class FilesystemStore:
     def __init__(self, root):
         self.root = root
         self.metadata = {}
+        self.writes = []
 
     def keys(self, prefix):
         return [
@@ -33,7 +34,12 @@ class FilesystemStore:
         ]
 
     def head(self, key):
-        return {"Metadata": self.metadata.get(key, {})} if (self.root / key).exists() else None
+        path = self.root / key
+        return (
+            {"Metadata": self.metadata.get(key, {}), "ContentLength": path.stat().st_size}
+            if path.exists()
+            else None
+        )
 
     def get(self, key, target):
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -48,6 +54,11 @@ class FilesystemStore:
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, target)
         self.metadata[key] = metadata or {}
+        self.writes.append(key)
+
+    def delete_root(self, key):
+        (self.root / key).unlink(missing_ok=True)
+        self.metadata.pop(key, None)
 
 
 class RepositoryIntegration(unittest.TestCase):
@@ -68,6 +79,8 @@ class RepositoryIntegration(unittest.TestCase):
             root.chmod(0o755)
             original = root / "original-key"
             original.mkdir(mode=0o700)
+            passphrase = root / "passphrase"
+            passphrase.write_text("fixture passphrase")
             run(
                 "gpg",
                 "--homedir",
@@ -75,12 +88,12 @@ class RepositoryIntegration(unittest.TestCase):
                 "--batch",
                 "--pinentry-mode",
                 "loopback",
-                "--passphrase",
-                "",
+                "--passphrase-file",
+                str(passphrase),
                 "--quick-generate-key",
                 "Repository fixture <fixture@example.test>",
                 "rsa2048",
-                "sign",
+                "cert",
                 "1d",
             )
             fingerprint = next(
@@ -91,25 +104,44 @@ class RepositoryIntegration(unittest.TestCase):
                 if line.startswith("fpr:")
             )
             private = root / "private.asc"
+            run(
+                "gpg",
+                "--homedir",
+                str(original),
+                "--batch",
+                "--pinentry-mode",
+                "loopback",
+                "--passphrase-file",
+                str(passphrase),
+                "--quick-add-key",
+                fingerprint,
+                "rsa2048",
+                "sign",
+                "1d",
+            )
             private.write_text(
                 run(
                     "gpg",
                     "--homedir",
                     str(original),
                     "--batch",
+                    "--pinentry-mode",
+                    "loopback",
+                    "--passphrase-file",
+                    str(passphrase),
                     "--armor",
-                    "--export-secret-keys",
+                    "--export-secret-subkeys",
                     fingerprint,
                 )
             )
             run("gpgconf", "--homedir", str(original), "--kill", "gpg-agent")
-            passphrase = root / "passphrase"
-            passphrase.write_text("")
             binary = root / "signed-example"
             binary.write_text("#!/bin/sh\necho signed-example\n")
             binary.chmod(0o755)
             bundles = []
-            for fmt in ("deb", "rpm"):
+            # RPM signing must unlock a cold agent rather than reuse a passphrase
+            # cached by a preceding inventory or DEB binding signature.
+            for fmt in ("rpm", "deb"):
                 for arch in ("amd64", "arm64"):
                     folder = root / (fmt + arch)
                     folder.mkdir()
@@ -168,6 +200,12 @@ class RepositoryIntegration(unittest.TestCase):
                 first = root / "first"
                 first.mkdir()
                 publish.indexes(store, signer, first, allowed)
+                self.assertFalse(list((first / "repository").rglob("*.rpm")))
+                self.assertFalse(list((first / "repository").rglob("*.deb")))
+                self.assertLess(
+                    store.writes.index("keys/blinklabs-packages.asc"),
+                    store.writes.index("apt/dists/stable/InRelease"),
+                )
                 self.assertIn(
                     "Acquire-By-Hash: yes", (store.root / "apt/dists/stable/Release").read_text()
                 )
@@ -188,11 +226,26 @@ class RepositoryIntegration(unittest.TestCase):
                     for key in store.keys("yum/")
                     if key.endswith(".rpm")
                 }
+                old_metadata = {
+                    key: digest(store.root / key)
+                    for key in store.keys("")
+                    if "/by-hash/" in key or ("/repodata/" in key and "/repomd.xml" not in key)
+                }
                 publish.stage(store, signer, bundles, root)
                 second = root / "second"
                 second.mkdir()
                 publish.indexes(store, signer, second, allowed)
-                self.assertEqual(before, {key: digest(store.root / key) for key in before})
+                self.assertEqual(
+                    before,
+                    {
+                        key: digest(store.root / key)
+                        for key in store.keys("yum/")
+                        if key.endswith(".rpm")
+                    },
+                )
+                self.assertEqual(
+                    old_metadata, {key: digest(store.root / key) for key in old_metadata}
+                )
                 self.apt_client(root, store, signer)
                 self.rpm_client(root, store, signer)
                 inventory = store.keys("inventory/")[0]

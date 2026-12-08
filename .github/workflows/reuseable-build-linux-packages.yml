@@ -7,6 +7,10 @@ on:
         description: Checkout-relative package configuration JSON.
         required: true
         type: string
+    outputs:
+      publishable:
+        description: True only for stable release tags.
+        value: ${{ jobs.build.outputs.publishable }}
 
 permissions:
   contents: read
@@ -20,10 +24,8 @@ jobs:
         architecture: [amd64, arm64]
         format: [deb, rpm]
     runs-on: ${{ matrix.architecture == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
-    permissions:
-      contents: read
-      id-token: write
-      attestations: write
+    outputs:
+      publishable: ${{ steps.version.outputs.publishable }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -56,11 +58,6 @@ jobs:
           architecture: ${{ matrix.architecture }}
           version: ${{ steps.version.outputs.version }}
           output: dist/linux-packages
-      - name: Attest package inputs
-        if: steps.version.outputs.publishable == 'true'
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: dist/linux-packages/*
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-packages-${{ matrix.format }}-${{ matrix.architecture }}

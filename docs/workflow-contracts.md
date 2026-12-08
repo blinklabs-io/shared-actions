@@ -24,7 +24,8 @@ non-APK jobs do not select Java. The workflow does not upgrade Flutter or Gradle
 ## Linux packages
 
 The [Linux package builder](../.github/workflows/reuseable-build-linux-packages.yml)
-produces unsigned, attested package inputs on both native architectures. The
+produces unsigned package inputs on both native architectures. A separate
+stable-tag attestation stage follows successful installation checks. The
 desktop publisher opts in with `linux-package-config`; its release stays a draft
 until the package build and installation tests succeed. With that input empty,
 the existing release gates apply.

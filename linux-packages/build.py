@@ -2,6 +2,7 @@
 
 import argparse
 import datetime
+import fnmatch
 import json
 import os
 import shutil
@@ -9,7 +10,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from common import ARCHES, NAME, TAG, contained, digest, run, write_json
+from common import ARCHES, NAME, TAG, contained, digest, run, state_directories, write_json
 
 BASES = {"deb": "debian:12-slim", "rpm": "rockylinux:9"}
 SETUP = {
@@ -38,6 +39,52 @@ def expand(value: Any, variables: dict[str, str]) -> Any:
     return value
 
 
+def copy_source(source: Path, target: Path) -> None:
+    source = source.resolve()
+    ignored = shutil.ignore_patterns(".git", "dist")
+    for folder, directories, files in os.walk(source, followlinks=False):
+        base = Path(folder)
+        excluded = ignored(folder, directories + files)
+        directories[:] = [name for name in directories if name not in excluded]
+        for name in directories + files:
+            path = base / name
+            if name not in excluded and path.is_symlink():
+                if os.path.isabs(os.readlink(path)):
+                    raise ValueError("source symlinks must be checkout-relative")
+                if not path.resolve().is_relative_to(source):
+                    raise ValueError("source symlink escapes checkout")
+    # Never dereference links while copying host data into the build context.
+    shutil.copytree(source, target, symlinks=True, ignore=ignored)
+
+
+def validate_definition(value: Any) -> None:
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key in ("scripts", "triggers", "signature", "sign") and item:
+                raise ValueError("package scripts and signatures are not supported")
+            validate_definition(item)
+    elif isinstance(value, list):
+        for item in value:
+            validate_definition(item)
+
+
+def dependency_targets(definitions: dict[str, Any], binaries: list[str]) -> dict[str, list[str]]:
+    result = {}
+    for path, definition in definitions.items():
+        if not definition.get("shared_library_dependencies", False):
+            continue
+        patterns = [item.get("src", "") for item in definition.get("contents", [])]
+        selected = [
+            binary
+            for binary in binaries
+            if any(fnmatch.fnmatchcase("${BINARY_DIR}/" + binary, pattern) for pattern in patterns)
+        ]
+        if not selected:
+            raise ValueError("shared-library packages must include declared build binaries")
+        result[path] = selected
+    return result
+
+
 def build(config_path: str, fmt: str, arch: str, version: str, out: Path) -> None:
     source = Path.cwd().resolve()
     config = json.loads(contained(source, config_path).read_text())
@@ -45,8 +92,12 @@ def build(config_path: str, fmt: str, arch: str, version: str, out: Path) -> Non
         raise ValueError("expected schema 1 package configuration")
     if version != "0.0.0" and not TAG.fullmatch("v" + version):
         raise ValueError("expected stable package version")
-    command = config["build_command"]
-    if not isinstance(command, list) or not command or not all(isinstance(x, str) for x in command):
+    build_command = config["build_command"]
+    if (
+        not isinstance(build_command, list)
+        or not build_command
+        or not all(isinstance(x, str) for x in build_command)
+    ):
         raise ValueError("build_command must be an argument array")
     binaries = config["binaries"]
     if not binaries or not all(NAME.fullmatch(x) for x in binaries):
@@ -56,7 +107,18 @@ def build(config_path: str, fmt: str, arch: str, version: str, out: Path) -> Non
         raise ValueError("revision must be a positive integer")
     if config["cli_binary"] not in binaries or config["desktop_binary"] not in binaries:
         raise ValueError("CLI and desktop executables must be declared binaries")
+    states = state_directories(config)
+    definitions = {
+        path: json.loads(contained(source, path).read_text()) for path in config["packages"]
+    }
+    for definition in definitions.values():
+        validate_definition(definition)
+    targets = dependency_targets(definitions, binaries)
+    dependency_binaries = sorted({binary for selected in targets.values() for binary in selected})
     out.mkdir(parents=True, exist_ok=False)
+    binary_dir, dependency_dir = out / "binaries", out / "dependencies"
+    binary_dir.mkdir()
+    dependency_dir.mkdir()
     sdk = run("go", "env", "GOROOT")
     if run("go", "env", "GOARCH") != arch:
         raise ValueError("CGO packages require a native architecture runner")
@@ -68,21 +130,39 @@ def build(config_path: str, fmt: str, arch: str, version: str, out: Path) -> Non
     with tempfile.TemporaryDirectory(prefix="linux-package-build-") as temp:
         work = Path(temp)
         # The container mutates only this copy; Makefiles may tidy modules.
-        shutil.copytree(source, work / "source", ignore=shutil.ignore_patterns(".git", "dist"))
+        copy_source(source, work / "source")
+        dependency_commands = []
+        if fmt == "deb" and dependency_binaries:
+            dependency_commands.append(
+                "mkdir -p debian && printf 'Source: linux-package\n' > debian/control"
+            )
+        for binary in dependency_binaries:
+            program = "/out/binaries/" + binary
+            output = "/out/dependencies/" + binary
+            dependency_command = (
+                "dpkg-shlibdeps -O -e" + program
+                if fmt == "deb"
+                else "/usr/lib/rpm/rpmdeps --requires " + program
+            )
+            dependency_commands.append(
+                "readelf -h " + program + " > /dev/null && "
+                "if readelf -d "
+                + program
+                + " | grep -q '(NEEDED)'; then "
+                + dependency_command
+                + " > "
+                + output
+                + "; else : > "
+                + output
+                + "; fi"
+            )
         inner = (
             SETUP[fmt]
             + " && cp -a /source /work && cd /work && "
             + '"$@" && cp -- '
             + " ".join(binaries)
-            + " /out/ && "
-            + (
-                "mkdir -p debian && printf 'Source: linux-package\n' > debian/control && "
-                "dpkg-shlibdeps -O -e/out/" + binaries[-1] + " > /out/dependencies.txt"
-                if fmt == "deb"
-                else "/usr/lib/rpm/rpmdeps --requires /out/"
-                + binaries[-1]
-                + " > /out/dependencies.txt"
-            )
+            + " /out/binaries/"
+            + (" && " + " && ".join(dependency_commands) if dependency_commands else "")
         )
         run(
             "docker",
@@ -110,24 +190,24 @@ def build(config_path: str, fmt: str, arch: str, version: str, out: Path) -> Non
             "-euc",
             inner,
             "build",
-            *command,
+            *build_command,
         )
-    raw_deps = (out / "dependencies.txt").read_text().strip()
-    deps = (
-        raw_deps.removeprefix("shlibs:Depends=").split(", ")
-        if fmt == "deb"
-        else raw_deps.splitlines()
-    )
+    dependencies = {}
+    for binary in dependency_binaries:
+        raw = (dependency_dir / binary).read_text().strip()
+        dependencies[binary] = (
+            raw.removeprefix("shlibs:Depends=").split(", ") if fmt == "deb" else raw.splitlines()
+        )
     variables = {
         "PACKAGE_VERSION": version,
         "PACKAGE_RELEASE": revision,
         "GOARCH": arch,
-        "BINARY_DIR": str(out.resolve()),
+        "BINARY_DIR": str(binary_dir.resolve()),
         "SOURCE_DIR": str(source),
     }
     files, upgrade_packages = [], []
     for path in config["packages"]:
-        package = expand(json.loads(contained(source, path).read_text()), variables)
+        package = expand(definitions[path], variables)
         package["mtime"] = datetime.datetime.fromtimestamp(
             int(epoch), datetime.timezone.utc
         ).isoformat()
@@ -135,7 +215,7 @@ def build(config_path: str, fmt: str, arch: str, version: str, out: Path) -> Non
             raise ValueError("package scripts and signatures are not supported")
         package["depends"] = package.pop("dependencies", {}).get(fmt, [])
         if package.pop("shared_library_dependencies", False):
-            package["depends"] += [d for d in deps if d]
+            package["depends"] += sorted({d for b in targets[path] for d in dependencies[b] if d})
         name = package["name"]
         if not NAME.fullmatch(name):
             raise ValueError("invalid package name")
@@ -163,11 +243,11 @@ def build(config_path: str, fmt: str, arch: str, version: str, out: Path) -> Non
             }
         )
         older_variables = {**variables, "PACKAGE_RELEASE": str(int(revision) - 1)}
-        older = expand(json.loads(contained(source, path).read_text()), older_variables)
+        older = expand(definitions[path], older_variables)
         older["mtime"] = package["mtime"]
         older["depends"] = older.pop("dependencies", {}).get(fmt, [])
         if older.pop("shared_library_dependencies", False):
-            older["depends"] += [d for d in deps if d]
+            older["depends"] += sorted({d for b in targets[path] for d in dependencies[b] if d})
         older_filename = "upgrade-" + filename
         with tempfile.NamedTemporaryFile(mode="w", suffix=".json") as rendered:
             json.dump(older, rendered)
@@ -183,8 +263,8 @@ def build(config_path: str, fmt: str, arch: str, version: str, out: Path) -> Non
                 str(out / older_filename),
             )
         upgrade_packages.append({"file": older_filename, "sha256": digest(out / older_filename)})
-    for binary in binaries + ["dependencies.txt"]:
-        (out / binary).unlink()
+    shutil.rmtree(binary_dir)
+    shutil.rmtree(dependency_dir)
     write_json(
         out / "manifest.json",
         {
@@ -198,9 +278,7 @@ def build(config_path: str, fmt: str, arch: str, version: str, out: Path) -> Non
             "revision": revision,
             "cli_binary": config["cli_binary"],
             "desktop_binary": config["desktop_binary"],
-            "state_directories": config.get(
-                "state_directories", [".config/" + config["cli_binary"]]
-            ),
+            "state_directories": states,
             "build_image": image_id,
             "source_date_epoch": int(epoch),
         },

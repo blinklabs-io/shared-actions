@@ -35,6 +35,7 @@ runs:
         REF: ${{ github.ref }}
         DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         EVENT: ${{ github.event_name }}
+        SOURCES: ${{ inputs.source-repositories }}
       run: |
         if [[ "$PRIVATE" != true || "$REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
           echo '::error::publication requires a private default-branch caller' >&2
@@ -44,6 +45,10 @@ runs:
           schedule|workflow_dispatch) ;;
           *) echo '::error::publication requires a scheduled or manual event' >&2; exit 1 ;;
         esac
+        if [[ -z "${SOURCES//[[:space:],]/}" ]]; then
+          echo '::error::source-repositories must name the allowed repositories' >&2
+          exit 1
+        fi
     - name: Install repository tools
       shell: bash
       run: |

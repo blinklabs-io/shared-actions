@@ -1,5 +1,11 @@
 package main
 
+// #include <unistd.h>
+import "C"
+
 import "fmt"
 
-func main() { fmt.Println("package-fixture 0.0.0") }
+func main() {
+	C.getpid()
+	fmt.Println("package-fixture 0.0.0")
+}

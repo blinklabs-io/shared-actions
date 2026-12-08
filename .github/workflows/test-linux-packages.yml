@@ -12,8 +12,6 @@ jobs:
     uses: ./.github/workflows/reuseable-build-linux-packages.yml
     permissions:
       contents: read
-      attestations: write
-      id-token: write
     with:
       config: tests/fixtures/linux-packages/packages.json
   signed-repositories:

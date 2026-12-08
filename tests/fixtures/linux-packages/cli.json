@@ -6,5 +6,6 @@
   "maintainer": "Fixture <fixture@example.test>",
   "description": "CLI package test fixture",
   "license": "MIT",
+  "shared_library_dependencies": true,
   "contents": [{"src": "${BINARY_DIR}/package-fixture", "dst": "/usr/bin/package-fixture"}]
 }
