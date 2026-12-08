@@ -2,8 +2,7 @@
 
 import argparse
 import contextlib
-import tempfile
-import time
+import uuid
 from pathlib import Path
 
 from common import read_json, run, state_directories, verify_bundle
@@ -21,57 +20,77 @@ def display_helper(image: str):
         return
     # Rocky 10 supplies Xwayland clients but no Xvfb. Only the display server and
     # window observer run in Debian; the package and its entire process run in Rocky.
-    with tempfile.TemporaryDirectory(prefix="package-display-") as temp:
-        shared = Path(temp)
-        shared.chmod(0o777)
+    # A Docker-owned volume keeps Xvfb's root-owned socket and sticky-directory
+    # permissions off the unprivileged runner's filesystem.
+    shared = "package-display-" + uuid.uuid4().hex
+    run(
+        "docker",
+        "volume",
+        "create",
+        "--driver",
+        "local",
+        "--opt",
+        "type=tmpfs",
+        "--opt",
+        "device=tmpfs",
+        "--opt",
+        "o=size=1m,mode=1777",
+        shared,
+    )
+    helper = ""
+    try:
         helper = run(
             "docker",
             "run",
             "--detach",
             "--security-opt=no-new-privileges",
             "--mount",
-            f"type=bind,src={shared},dst=/tmp/.X11-unix",
+            f"type=volume,src={shared},dst=/tmp/.X11-unix",
             "--mount",
-            f"type=bind,src={shared},dst=/display",
+            f"type=volume,src={shared},dst=/display",
             "debian:12-slim",
             "bash",
             "-euc",
             "apt-get update && apt-get install -y --no-install-recommends xvfb xdotool "
             "&& exec Xvfb :99 -screen 0 1280x800x24 -ac -nolisten tcp",
         )
+        run(
+            "docker",
+            "exec",
+            helper,
+            "timeout",
+            "180",
+            "bash",
+            "-euc",
+            "until test -S /tmp/.X11-unix/X99; do sleep 0.2; done",
+        )
+        run(
+            "docker",
+            "exec",
+            "--detach",
+            helper,
+            "bash",
+            "-euc",
+            "until test -s /display/desktop-pid; do sleep 0.1; done; "
+            "DISPLAY=:99 timeout 60 xdotool search --sync --pid "
+            '"$(cat /display/desktop-pid)" && touch /display/window-found',
+        )
+        yield [
+            "--mount",
+            f"type=volume,src={shared},dst=/tmp/.X11-unix",
+            "--mount",
+            f"type=volume,src={shared},dst=/display",
+            "--env",
+            "DISPLAY=:99",
+            "--env",
+            "EXTERNAL_DISPLAY=1",
+        ]
+    finally:
         try:
-            deadline = time.monotonic() + 180
-            while not (shared / "X99").exists():
-                if time.monotonic() >= deadline:
-                    raise RuntimeError(
-                        "display helper did not start:\n" + run("docker", "logs", helper)
-                    )
-                if run("docker", "inspect", "--format={{.State.Running}}", helper) != "true":
-                    raise RuntimeError("display helper exited:\n" + run("docker", "logs", helper))
-                time.sleep(0.2)
-            run(
-                "docker",
-                "exec",
-                "--detach",
-                helper,
-                "bash",
-                "-euc",
-                "until test -s /display/desktop-pid; do sleep 0.1; done; "
-                "DISPLAY=:99 timeout 60 xdotool search --sync --pid "
-                '"$(cat /display/desktop-pid)" && touch /display/window-found',
-            )
-            yield [
-                "--mount",
-                f"type=bind,src={shared},dst=/tmp/.X11-unix",
-                "--mount",
-                f"type=bind,src={shared},dst=/display",
-                "--env",
-                "DISPLAY=:99",
-                "--env",
-                "EXTERNAL_DISPLAY=1",
-            ]
+            if helper:
+                run("docker", "rm", "--force", helper)
         finally:
-            run("docker", "rm", "--force", helper)
+            run("docker", "volume", "rm", shared)
 
 
 def verify(bundle: Path, image: str) -> None:
