@@ -82,7 +82,20 @@ func TestImageManifestsUseCurrentBuildDigests(t *testing.T) {
 					if strings.Contains(step.Name, "dockerhub") {
 						image = "example/app"
 					}
-					env = append(env, "TAGS="+image+":1.2.3")
+					if step.Uses == "$/docker-publish-manifest" {
+						binding := "${{ steps.meta-ghcr.outputs.tags }}"
+						if strings.Contains(step.Name, "dockerhub") {
+							binding = "${{ steps.meta-dockerhub.outputs.tags }}"
+						}
+						if step.With["tags"] != binding {
+							t.Fatalf("%s/%s tags binding = %q, want %q", file, step.Name, step.With["tags"], binding)
+						}
+						tags := strings.NewReplacer(
+							"${{ steps.meta-ghcr.outputs.tags }}", "ghcr.io/example/app:1.2.3",
+							"${{ steps.meta-dockerhub.outputs.tags }}", "example/app:1.2.3",
+						).Replace(step.With["tags"])
+						env = append(env, "TAGS="+tags)
+					}
 					cmd := exec.CommandContext(t.Context(), "bash", "-e", "-o", "pipefail", "-c", script)
 					cmd.Env = env
 					out, err := cmd.CombinedOutput()
@@ -101,6 +114,9 @@ func TestImageManifestsUseCurrentBuildDigests(t *testing.T) {
 						letters = []string{"c", "d"}
 					}
 					fields := strings.Fields(string(calls))
+					if step.Uses == "$/docker-publish-manifest" && !strings.Contains(string(calls), "-t "+image+":1.2.3 ") {
+						t.Fatalf("manifest used the wrong destination tag: %s", calls)
+					}
 					if len(fields) < 2 || fields[len(fields)-2] != image+"@sha256:"+strings.Repeat(letters[0], 64) || fields[len(fields)-1] != image+"@sha256:"+strings.Repeat(letters[1], 64) {
 						t.Fatalf("manifest used sources outside the current build: %s", calls)
 					}

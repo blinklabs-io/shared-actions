@@ -21,8 +21,9 @@ The common manifest action joins those digests under the registry tags supplied
 by each publisher. Release triggers, authentication, attestations, and tag
 promotion stay in the caller.
 
-The publisher build action defaults to a local OCI export. The pilot workflow
-verifies the digest and Linux architecture of those archives on both runners.
+For a local OCI export, set `publish: false` and provide an `oci-archive`
+path. The pilot workflow verifies the digest and Linux architecture of those
+archives on both runners.
 
 ## Flutter APK builds
 
