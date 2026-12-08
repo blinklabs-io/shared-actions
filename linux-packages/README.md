@@ -75,4 +75,5 @@ signature checks. Public readback must match the roots just published.
 tests. `python3 tests/linux_repository_integration_test.py` requires Linux,
 nFPM, GnuPG, RPM, createrepo_c, apt-ftparchive, and DNF. It uses disposable keys,
 an isolated APT download cache, and a temporary DNF install root. It makes no
-R2 requests. `test-linux-packages.yml` executes it in CI.
+R2 requests. DNF requires root even with a temporary install root; run this test
+in a disposable Linux environment. `test-linux-packages.yml` executes it in CI.

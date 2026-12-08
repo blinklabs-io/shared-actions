@@ -208,6 +208,9 @@ class RepositoryIntegration(unittest.TestCase):
         sources = root / "fixture.list"
         sources.write_text(f"deb [signed-by={signer.public}] file:{store.root}/apt stable main\n")
         lists, cache = root / "lists", root / "archives"
+        status = root / "dpkg/status"
+        status.parent.mkdir()
+        status.write_text("")
         (lists / "partial").mkdir(parents=True)
         (cache / "partial").mkdir(parents=True)
         args = [
@@ -220,6 +223,10 @@ class RepositoryIntegration(unittest.TestCase):
             f"Dir::State::lists={lists}",
             "-o",
             f"Dir::Cache::archives={cache}",
+            "-o",
+            f"Dir::State::status={status}",
+            "-o",
+            f"Dir::State::extended_states={root / 'extended-states'}",
             "-o",
             f"APT::Sandbox::User={os.getuid()}",
         ]

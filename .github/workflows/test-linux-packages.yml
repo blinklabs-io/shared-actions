@@ -32,4 +32,4 @@ jobs:
           sudo apt-get install -y apt-utils createrepo-c rpm gnupg dnf
           go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.0
       - name: Verify real package managers with disposable signing keys
-        run: python3 tests/linux_repository_integration_test.py
+        run: sudo env "PATH=$PATH" python3 tests/linux_repository_integration_test.py
