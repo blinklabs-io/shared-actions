@@ -26,3 +26,9 @@ paths:
   .github/workflows/reuseable-test-macos-release.yml:
     ignore:
       - 'specifying action "\$/macos-release" in invalid format because ref is missing'
+  .github/workflows/reuseable-publish.yml:
+    ignore:
+      - 'specifying action "\$/docker-publish-(build|manifest)" in invalid format because ref is missing'
+  .github/workflows/reuseable-publish-docker-multiarch.yml:
+    ignore:
+      - 'specifying action "\$/docker-publish-(build|manifest)" in invalid format because ref is missing'

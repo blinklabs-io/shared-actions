@@ -1,0 +1,79 @@
+name: Build a native Docker image
+description: Build and verify one image digest on a native runner.
+inputs:
+  context:
+    description: Docker build context.
+    default: .
+  target:
+    description: Optional Dockerfile stage.
+    default: ''
+  build-args:
+    description: Newline-separated Docker build arguments.
+    default: ''
+  tags:
+    description: Newline-separated image tags.
+    default: ''
+  labels:
+    description: Newline-separated image labels.
+    default: ''
+  publish:
+    description: Push tags to the registries authenticated by the caller.
+    default: 'false'
+  oci-archive:
+    description: Required local OCI archive path when publish is false.
+    default: ''
+outputs:
+  digest:
+    description: BuildKit's sha256 digest of the exported image.
+    value: ${{ steps.build.outputs.digest }}
+runs:
+  using: composite
+  steps:
+    - name: Validate image export mode
+      shell: bash
+      env:
+        PUBLISH: ${{ inputs.publish }}
+        ARCHIVE: ${{ inputs.oci-archive }}
+      run: |
+        case "$PUBLISH" in
+          true) test -z "$ARCHIVE" ;;
+          false) test -n "$ARCHIVE" ;;
+          *) exit 1 ;;
+        esac
+    - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      if: inputs.publish == 'true'
+      with:
+        path: /tmp/.buildx-cache
+        key: ${{ runner.os }}-${{ runner.arch }}-buildx-${{ github.sha }}
+        restore-keys: |
+          ${{ runner.os }}-${{ runner.arch }}-buildx-
+    - name: Build image
+      id: build
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: ${{ inputs.context }}
+        push: ${{ inputs.publish }}
+        target: ${{ inputs.target }}
+        build-args: ${{ inputs.build-args }}
+        tags: ${{ inputs.tags }}
+        labels: ${{ inputs.labels }}
+        outputs: ${{ inputs.oci-archive != '' && format('type=oci,dest={0}', inputs.oci-archive) || '' }}
+        cache-from: ${{ inputs.publish == 'true' && 'type=local,src=/tmp/.buildx-cache' || '' }}
+        cache-to: ${{ inputs.publish == 'true' && 'type=local,dest=/tmp/.buildx-cache-new,mode=max' || '' }}
+    - name: Verify image digest
+      shell: bash
+      env:
+        DIGEST: ${{ steps.build.outputs.digest }}
+      run: |
+        if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+          echo "BuildKit did not produce a valid image digest." >&2
+          exit 1
+        fi
+    # Rotation bounds the local cache exported by Buildx.
+    - name: Rotate build cache
+      if: success() && inputs.publish == 'true'
+      shell: bash
+      run: |
+        rm -rf /tmp/.buildx-cache
+        mv /tmp/.buildx-cache-new /tmp/.buildx-cache

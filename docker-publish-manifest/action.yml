@@ -1,0 +1,31 @@
+name: Publish base Docker manifests
+description: Join the AMD64 and ARM64 digests under caller-generated tags.
+inputs:
+  tags:
+    description: Newline-separated registry tags for the same image.
+    required: true
+  amd64-digest:
+    description: Digest emitted by the AMD64 build.
+    required: true
+  arm64-digest:
+    description: Digest emitted by the ARM64 build.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Publish manifests by digest
+      shell: bash
+      env:
+        TAGS: ${{ inputs.tags }}
+        AMD64_DIGEST: ${{ inputs.amd64-digest }}
+        ARM64_DIGEST: ${{ inputs.arm64-digest }}
+      run: |
+        if [[ ! "$AMD64_DIGEST" =~ ^sha256:[0-9a-f]{64}$ || ! "$ARM64_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+          echo "Missing or invalid build digests." >&2
+          exit 1
+        fi
+        while IFS= read -r tag; do
+          [[ -n "$tag" ]] || continue
+          image=${tag%:*}
+          docker buildx imagetools create -t "$tag" -- "$image@$AMD64_DIGEST" "$image@$ARM64_DIGEST"
+        done <<< "$TAGS"
