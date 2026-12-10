@@ -24,6 +24,8 @@ function Get-AuthenticodeSignature {
     return @{ Status = 'Valid'; SignatureType = 'Authenticode'; TimeStamperCertificate = $tsa }
 }
 try {
+    # With no credentials file the action falls back to the gcloud stub above.
+    $env:GOOGLE_APPLICATION_CREDENTIALS = $null
     $env:GITHUB_WORKSPACE = $root.FullName + [IO.Path]::DirectorySeparatorChar
     $env:RUNNER_TEMP = (New-Item -ItemType Directory -Path (Join-Path $root 'temp')).FullName
     $env:CERTIFICATE_CHAIN = 'Y2VydA=='

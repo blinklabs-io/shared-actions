@@ -96,8 +96,11 @@ charts, hash the archive pulled from the registry. Deployment obtains
 
 ## Windows signing
 
-Call the `sign-windows` composite action on a trusted Windows runner with Java
-and an authenticated Google Cloud SDK. Pin the action to a reviewed commit.
+Call the `sign-windows` composite action on a trusted Windows runner with Java,
+after `google-github-actions/auth`. A service account key from that step is
+exchanged for the Cloud KMS token directly, so no Google Cloud SDK is needed;
+other credentials need an authenticated Google Cloud SDK. Pin the action to a
+reviewed commit.
 Pass one workspace-relative artifact path per line in `files`, the base64 PEM
 `certificate-chain`, the Google Cloud KMS `keystore` and `key-name`, and the
 `application-name`. The product URL defaults to the caller's repository URL. The `store-type` input

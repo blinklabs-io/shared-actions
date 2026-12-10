@@ -33,8 +33,8 @@ try {
     }
     $chain = Join-Path $tempDir.FullName 'chain.pem'
     [IO.File]::WriteAllBytes($chain, [Convert]::FromBase64String($env:CERTIFICATE_CHAIN))
-    $token = & gcloud auth print-access-token
-    if ($LASTEXITCODE -ne 0 -or -not $token) { throw 'Could not obtain Google Cloud access token.' }
+    . (Join-Path $PSScriptRoot 'token.ps1')
+    $token = Get-KmsToken
     Write-Host "::add-mask::$token"
     $env:JSIGN_STOREPASS = $token
     foreach ($file in $files) {
