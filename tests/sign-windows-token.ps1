@@ -84,6 +84,9 @@ try {
             }
         }
     }
+    # The failing gcloud case leaves a nonzero exit code, which the Actions
+    # pwsh wrapper would report as this script's result.
+    $global:LASTEXITCODE = 0
 } finally {
     $rsa.Dispose()
     Remove-Item -LiteralPath $root.FullName -Recurse -Force
