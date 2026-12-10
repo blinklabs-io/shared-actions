@@ -68,6 +68,11 @@ on:
         required: false
         type: string
         default: ""
+      linux-package-config:
+        description: Checkout-relative Linux package configuration JSON. Empty disables native packages.
+        required: false
+        type: string
+        default: ""
       apple-signing-org:
         description: Organization name in the Apple Developer ID identities (e.g. "Blink Labs Software").
         required: false
@@ -146,6 +151,23 @@ on:
 concurrency: ${{ github.ref }}
 
 jobs:
+  linux-packages:
+    if: inputs.linux-package-config != ''
+    uses: $/.github/workflows/reuseable-build-linux-packages.yml
+    permissions:
+      contents: read
+    with:
+      config: ${{ inputs.linux-package-config }}
+
+  linux-package-attest:
+    needs: [linux-packages]
+    if: needs.linux-packages.outputs.publishable == 'true'
+    uses: $/.github/workflows/reuseable-attest-linux-packages.yml
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
+
   create-draft-release:
     runs-on: ubuntu-latest
     permissions:
@@ -885,13 +907,17 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-    needs: [create-draft-release, build-binaries, build-images, build-image-manifest, scan-images]
-    # No always(): a job with `needs` runs only when every listed job succeeded.
-    # So if any binary, installer, image, manifest, or image-scan job fails, this
-    # job is skipped and the release stays a draft for owner-directed recovery
-    # instead of being published without its missing assets or before the
-    # vulnerability scan and SARIF upload have finished.
-    if: startsWith(github.ref, 'refs/tags/')
+    needs: [create-draft-release, build-binaries, build-images, build-image-manifest, scan-images, linux-packages, linux-package-attest]
+    # An explicit status check permits the optional package job to be skipped.
+    # Every required release stage must still succeed before the draft is published.
+    if: >-
+      !cancelled() && startsWith(github.ref, 'refs/tags/') &&
+      needs.create-draft-release.result == 'success' && needs.build-binaries.result == 'success' &&
+      needs.build-images.result == 'success' && needs.build-image-manifest.result == 'success' &&
+      needs.scan-images.result == 'success' &&
+      (inputs.linux-package-config == '' ||
+      (needs.linux-packages.result == 'success' &&
+      (needs.linux-packages.outputs.publishable != 'true' || needs.linux-package-attest.result == 'success')))
     steps:
       - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0 https://github.com/actions/github-script/releases/tag/v9.0.0
         if: startsWith(github.ref, 'refs/tags/')

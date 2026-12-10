@@ -1,0 +1,33 @@
+name: Test Linux repository publication
+on:
+  pull_request:
+    paths: ['linux-packages/**', 'tests/linux*', 'tests/fixtures/linux-packages/**', '.github/workflows/*linux*']
+  push:
+    branches: [main]
+    paths: ['linux-packages/**', 'tests/linux*', 'tests/fixtures/linux-packages/**', '.github/workflows/*linux*']
+permissions:
+  contents: read
+jobs:
+  native-packages:
+    uses: ./.github/workflows/reuseable-build-linux-packages.yml
+    permissions:
+      contents: read
+    with:
+      config: tests/fixtures/linux-packages/packages.json
+  signed-repositories:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: 1.27.x
+          check-latest: true
+      - name: Install fixture tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y apt-utils createrepo-c rpm gnupg dnf
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.0
+      - name: Verify real package managers with disposable signing keys
+        run: sudo env "PATH=$PATH" python3 tests/linux_repository_integration_test.py

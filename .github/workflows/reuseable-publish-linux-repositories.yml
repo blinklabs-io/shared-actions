@@ -1,0 +1,47 @@
+name: Publish Linux repositories
+
+on:
+  workflow_call:
+    inputs:
+      config:
+        description: JSON publication destination and source allowlist.
+        required: true
+        type: string
+      environment:
+        description: Caller-owned protected environment containing publication credentials.
+        required: true
+        type: string
+      source-repositories:
+        description: Newline-separated repositories in the caller organization readable by the GitHub App.
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-package-repositories
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: >-
+      github.event.repository.private == true &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-26.04
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+    steps:
+      - name: Reconcile signed repositories
+        uses: $/linux-packages/publish
+        with:
+          app-id: ${{ vars.LINUX_PACKAGES_APP_ID }}
+          app-private-key: ${{ secrets.LINUX_PACKAGES_APP_PRIVATE_KEY }}
+          source-repositories: ${{ inputs.source-repositories }}
+          r2-access-key-id: ${{ secrets.LINUX_PACKAGES_R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.LINUX_PACKAGES_R2_SECRET_ACCESS_KEY }}
+          config: ${{ inputs.config }}
+          signing-key: ${{ secrets.LINUX_PACKAGES_SIGNING_KEY }}
+          signing-passphrase: ${{ secrets.LINUX_PACKAGES_SIGNING_PASSPHRASE }}

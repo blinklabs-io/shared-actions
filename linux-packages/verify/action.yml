@@ -1,0 +1,17 @@
+name: Verify Linux packages
+description: Install and remove packages and launch a real desktop window in a disposable container.
+inputs:
+  bundle:
+    description: Directory containing the packages and manifest.
+    required: true
+  image:
+    description: Supported distribution image.
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        BUNDLE: ${{ inputs.bundle }}
+        IMAGE: ${{ inputs.image }}
+      run: python3 "$GITHUB_ACTION_PATH/../verify.py" "$BUNDLE" "$IMAGE"

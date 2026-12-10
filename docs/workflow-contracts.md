@@ -34,6 +34,22 @@ Flutter to use it before building. An invalid or unavailable runtime fails the
 job. Leaving the input empty preserves Flutter's existing JDK selection;
 non-APK jobs do not select Java. The workflow does not upgrade Flutter or Gradle.
 
+## Linux packages
+
+The [Linux package builder](../.github/workflows/reuseable-build-linux-packages.yml)
+produces unsigned package inputs on both native architectures. A separate
+stable-tag attestation stage follows successful installation checks. The
+desktop publisher opts in with `linux-package-config`; its release stays a draft
+until the package build and installation tests succeed. With that input empty,
+the existing release gates apply.
+
+The [repository publisher](../.github/workflows/reuseable-publish-linux-repositories.yml)
+runs only from a private caller's default branch on a scheduled or manual event.
+It uses a caller-owned environment for signing and R2 credentials, verifies
+stable source provenance, and publishes final packages only to APT/YUM.
+See the [package contracts](../linux-packages/README.md) for configuration,
+credential names, immutable-content rules, and recovery guarantees.
+
 ## Binary releases
 
 The [binary publisher](../.github/workflows/reuseable-publish.yml) reuses only a

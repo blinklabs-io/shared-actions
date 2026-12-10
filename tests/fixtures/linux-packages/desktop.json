@@ -1,0 +1,15 @@
+{
+  "name": "package-fixture-tray",
+  "arch": "${GOARCH}",
+  "version": "${PACKAGE_VERSION}",
+  "release": "${PACKAGE_RELEASE}",
+  "maintainer": "Fixture <fixture@example.test>",
+  "description": "Desktop package test fixture",
+  "license": "MIT",
+  "shared_library_dependencies": true,
+  "dependencies": {
+    "deb": ["package-fixture (= ${PACKAGE_VERSION}-${PACKAGE_RELEASE})", "libgl1", "libx11-6", "libxcursor1", "libxrandr2", "libxinerama1", "libxi6", "libxxf86vm1", "libwayland-client0", "libwayland-cursor0", "libwayland-egl1", "libxkbcommon0"],
+    "rpm": ["package-fixture = ${PACKAGE_VERSION}-${PACKAGE_RELEASE}", "mesa-libGL", "libX11", "libXcursor", "libXrandr", "libXinerama", "libXi", "libXxf86vm", "libwayland-client", "libwayland-cursor", "libwayland-egl", "libxkbcommon"]
+  },
+  "contents": [{"src": "${BINARY_DIR}/package-fixture-tray", "dst": "/usr/bin/package-fixture-tray"}]
+}

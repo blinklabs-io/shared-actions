@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "build_command": ["make", "-C", "tests/fixtures/linux-packages", "build"],
+  "binaries": ["package-fixture", "package-fixture-tray"],
+  "cli_binary": "package-fixture",
+  "desktop_binary": "package-fixture-tray",
+  "packages": ["tests/fixtures/linux-packages/cli.json", "tests/fixtures/linux-packages/desktop.json"]
+}
