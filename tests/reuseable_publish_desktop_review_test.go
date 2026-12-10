@@ -394,6 +394,11 @@ func TestWindowsReleaseSigningOrder(t *testing.T) {
 	var next int
 	var signer string
 	for _, step := range steps {
+		// gcloud is not published for Windows on Arm, and sign-windows gets
+		// its token from the auth step's service account key instead.
+		if strings.HasPrefix(step.Uses, "google-github-actions/setup-gcloud@") {
+			t.Fatalf("%s installs gcloud, which fails on the Windows arm64 row", step.Name)
+		}
 		if next == len(stages) || step.Name != stages[next] {
 			continue
 		}
@@ -416,7 +421,7 @@ func TestWindowsReleaseSigningOrder(t *testing.T) {
 				t.Fatalf("unexpected signing payloads: %q", step.With["files"])
 			}
 			signer = step.Uses
-			if signer != "blinklabs-io/shared-actions/sign-windows@f3ae0ebd71fbb78b8336fb7d8cc6b303e7c02707" {
+			if signer != "blinklabs-io/shared-actions/sign-windows@9a7fa90b2295bd3ca3c411fe8c1c0b003325d775" {
 				t.Fatalf("unexpected Windows signer %q", signer)
 			}
 		case "Sign Windows MSI":

@@ -336,12 +336,9 @@ jobs:
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0 https://github.com/google-github-actions/auth/releases/tag/v3.0.0
         with:
           credentials_json: '${{ secrets.certificate-sa-credentials }}'
-      - name: Set up Cloud SDK
-        if: ${{ startsWith(github.ref, 'refs/tags/') && matrix.os == 'windows' }}
-        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1 https://github.com/google-github-actions/setup-gcloud/releases/tag/v3.0.1
       - name: Sign Windows binaries
         if: startsWith(github.ref, 'refs/tags/') && matrix.os == 'windows'
-        uses: blinklabs-io/shared-actions/sign-windows@f3ae0ebd71fbb78b8336fb7d8cc6b303e7c02707
+        uses: blinklabs-io/shared-actions/sign-windows@9a7fa90b2295bd3ca3c411fe8c1c0b003325d775
         with:
           files: |
             ${{ inputs.application-name }}.exe
@@ -382,7 +379,7 @@ jobs:
 
       - name: Sign Windows MSI
         if: startsWith(github.ref, 'refs/tags/') && matrix.os == 'windows' && matrix.tray
-        uses: blinklabs-io/shared-actions/sign-windows@f3ae0ebd71fbb78b8336fb7d8cc6b303e7c02707
+        uses: blinklabs-io/shared-actions/sign-windows@9a7fa90b2295bd3ca3c411fe8c1c0b003325d775
         with:
           files: ${{ env.MSI_PATH }}
           application-name: ${{ inputs.windows-signing-name || inputs.application-name }}
