@@ -186,13 +186,19 @@ func TestDockerCIOptionalImageChecks(t *testing.T) {
 	var order []string
 	for _, step := range workflow.Jobs["build"].Steps {
 		switch {
-		case strings.HasPrefix(step.Uses, "aquasecurity/setup-trivy@"):
-			if step.If != "inputs.scan-image" || step.With["version"] != "v0.72.0" || step.With["cache"] != "true" {
-				t.Fatalf("unexpected Trivy install: %+v", step)
-			}
 		case strings.HasPrefix(step.Uses, "actions/checkout@"):
+			if step.With["persist-credentials"] != "false" {
+				t.Fatal("caller checkout must not retain credentials")
+			}
 			order = append(order, "Checkout")
 			continue
+		case step.Name == "Install Trivy":
+			if step.If != "inputs.scan-image" || step.Uses != "" ||
+				step.Env["ARCHIVE"] != "${{ steps.scan-cache.outputs.archive }}" ||
+				step.Env["CHECKSUM"] != "${{ steps.scan-cache.outputs.checksum }}" {
+				t.Fatalf("unexpected Trivy install: %+v", step)
+			}
+			testTrivyInstall(t, step.Run)
 		case strings.HasPrefix(step.Uses, "docker/build-push-action@"):
 			if step.ID != "image" ||
 				step.With["load"] != "${{ "+enabled+" }}" ||
@@ -228,7 +234,7 @@ func TestDockerCIOptionalImageChecks(t *testing.T) {
 		}
 		order = append(order, step.Name)
 	}
-	if got := strings.Join(order, ","); got != "Install Trivy,Checkout,Build Docker image,Verify local image,Scan image,Smoke test image" {
+	if got := strings.Join(order, ","); got != "Checkout,Build Docker image,Verify local image,Install Trivy,Scan image,Smoke test image" {
 		t.Fatalf("image checks out of order or missing: %s", got)
 	}
 }
@@ -238,38 +244,49 @@ func testLocalImageID(t *testing.T, script string) {
 	dir := t.TempDir()
 	docker := `#!/bin/bash
 set -eu
-[[ "$1 $2" == "image inspect" && "${!#}" == "$IMAGE_ID" ]] || exit 2
+[[ $# == 5 && "$1" == image && "$2" == inspect && "$3" == --format &&
+   "$4" == '{{.Id}} {{.Os}}/{{.Architecture}}' && "$5" == "$IMAGE_ID" ]] || exit 2
 echo "$INSPECT"
 `
 	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(docker), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	id := "sha256:" + strings.Repeat("a", 64)
-	for _, tc := range []struct {
-		name, id, inspect string
-		pass              bool
-	}{
-		{"local", id, id + " linux/arm64", true},
-		{"empty", "", " linux/arm64", false},
-		{"mutable tag", "ci:latest", "ci:latest linux/arm64", false},
-		{"other image", id, "sha256:" + strings.Repeat("b", 64) + " linux/arm64", false},
-		{"wrong platform", id, id + " linux/amd64", false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			cmd := exec.CommandContext(t.Context(), "bash", "-euo", "pipefail", "-c", script)
-			cmd.Env = []string{"PATH=" + dir, "ARCH=arm64", "IMAGE_ID=" + tc.id, "INSPECT=" + tc.inspect}
-			out, err := cmd.CombinedOutput()
-			if (err == nil) != tc.pass {
-				t.Fatalf("verification: %v %s", err, out)
-			}
-		})
+	for _, arch := range []string{"amd64", "arm64"} {
+		other := "arm64"
+		if arch == "arm64" {
+			other = "amd64"
+		}
+		for _, tc := range []struct {
+			name, id, inspect string
+			pass              bool
+		}{
+			{"local", id, id + " linux/" + arch, true},
+			{"empty", "", " linux/" + arch, false},
+			{"mutable tag", "ci:latest", "ci:latest linux/" + arch, false},
+			{"other image", id, "sha256:" + strings.Repeat("b", 64) + " linux/" + arch, false},
+			{"wrong platform", id, id + " linux/" + other, false},
+		} {
+			t.Run(arch+"/"+tc.name, func(t *testing.T) {
+				cmd := exec.CommandContext(t.Context(), "bash", "-euo", "pipefail", "-c", script)
+				cmd.Env = []string{"PATH=" + dir, "ARCH=" + arch, "IMAGE_ID=" + tc.id, "INSPECT=" + tc.inspect}
+				out, err := cmd.CombinedOutput()
+				if (err == nil) != tc.pass {
+					t.Fatalf("verification: %v %s", err, out)
+				}
+			})
+		}
 	}
 }
 
 func testDockerCIScan(t *testing.T, script string) {
 	t.Helper()
 	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "trivy.yaml"), []byte("db:\n  download-only: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	stub := `#!/bin/bash
+[[ "$PWD" == "$RUNNER_TEMP"/trivy-scan.* && ! -f trivy.yaml ]] || exit 3
 printf '%s\n' "$@"
 exit 17
 `
@@ -279,7 +296,7 @@ exit 17
 	id := "sha256:" + strings.Repeat("b", 64)
 	cmd := exec.CommandContext(t.Context(), "bash", "-eo", "pipefail", "-c", script)
 	cmd.Dir = root
-	cmd.Env = []string{"PATH=" + root, "IMAGE_ID=" + id}
+	cmd.Env = []string{"PATH=" + root + ":/usr/bin:/bin", "RUNNER_TEMP=" + t.TempDir(), "IMAGE_ID=" + id}
 	out, err := cmd.CombinedOutput()
 	exit, ok := err.(*exec.ExitError)
 	if !ok || exit.ExitCode() != 17 {
@@ -288,5 +305,23 @@ exit 17
 	want := []string{"image", "--image-src", "docker", "--scanners", "vuln", "--severity", "HIGH,CRITICAL", "--exit-code", "1", id}
 	if string(out) != strings.Join(want, "\n")+"\n" {
 		t.Fatalf("unexpected scan arguments: %s", out)
+	}
+}
+
+func testTrivyInstall(t *testing.T, script string) {
+	t.Helper()
+	dir := t.TempDir()
+	archive := "scanner.tar.gz"
+	if err := os.WriteFile(filepath.Join(dir, archive), []byte("corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "tar"), []byte("#!/bin/bash\necho extracted\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), "bash", "-eo", "pipefail", "-c", script)
+	cmd.Env = []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "RUNNER_TEMP=" + dir, "ARCHIVE=" + archive, "CHECKSUM=" + strings.Repeat("0", 64), "GITHUB_PATH=" + filepath.Join(dir, "path")}
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "FAILED") || strings.Contains(string(out), "extracted") {
+		t.Fatalf("must verify cached archive before extraction: %v %s", err, out)
 	}
 }

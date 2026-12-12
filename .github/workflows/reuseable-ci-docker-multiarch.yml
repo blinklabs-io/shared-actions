@@ -126,14 +126,6 @@ jobs:
             amd64|arm64) ;;
             *) echo "::error::unsupported architecture '$ARCH'; use amd64 or arm64"; exit 1 ;;
           esac
-      # On a cache miss the installer creates and removes ./trivy.
-      # Install before checkout so a caller's trivy/ directory survives.
-      - name: Install Trivy
-        if: inputs.scan-image
-        uses: aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514 # v0.2.6
-        with:
-          version: v0.72.0
-          cache: true
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 https://github.com/actions/checkout/releases/tag/v7.0.1
         with:
@@ -198,10 +190,54 @@ jobs:
             exit 1
           fi
 
-      - name: Select daily vulnerability database cache
+      - name: Select Trivy release
         if: inputs.scan-image
         id: scan-cache
-        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          case "$ARCH" in
+            amd64)
+              platform=64bit
+              checksum=bbb64b9695866ce4a7a8f5c9592002c5961cab378577fa3f8a040df362b9b2ea
+              ;;
+            arm64)
+              platform=ARM64
+              checksum=2ca2c023109c2db6b2b77366b6717291452d4531167377d95c79547f0c8e3467
+              ;;
+            *) exit 1 ;;
+          esac
+          {
+            echo "archive=trivy_0.72.0_Linux-$platform.tar.gz"
+            echo "checksum=$checksum"
+            echo "day=$(date -u +%F)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Cache Trivy archive
+        if: inputs.scan-image
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/${{ steps.scan-cache.outputs.archive }}
+          key: docker-ci-trivy-${{ steps.scan-cache.outputs.checksum }}
+
+      # Keep installer credentials and caller configuration out of the scan.
+      - name: Install Trivy
+        if: inputs.scan-image
+        shell: bash
+        env:
+          ARCHIVE: ${{ steps.scan-cache.outputs.archive }}
+          CHECKSUM: ${{ steps.scan-cache.outputs.checksum }}
+        run: |
+          cd "$RUNNER_TEMP"
+          if [[ ! -f "$ARCHIVE" ]]; then
+            curl --fail --silent --show-error --location --retry 3 \
+              "https://github.com/aquasecurity/trivy/releases/download/v0.72.0/$ARCHIVE" -o "$ARCHIVE"
+          fi
+          printf '%s  %s\n' "$CHECKSUM" "$ARCHIVE" | sha256sum -c -
+          bin=$(mktemp -d "$RUNNER_TEMP/trivy-bin.XXXXXXXX")
+          tar -xzf "$ARCHIVE" -C "$bin" trivy
+          echo "$bin" >> "$GITHUB_PATH"
 
       - name: Cache Trivy database
         if: inputs.scan-image
@@ -217,6 +253,9 @@ jobs:
         env:
           IMAGE_ID: ${{ steps.image.outputs.imageid }}
         run: |
+          # Trivy discovers configuration and ignore files in its working directory.
+          scan_dir=$(mktemp -d "$RUNNER_TEMP/trivy-scan.XXXXXXXX")
+          cd "$scan_dir"
           trivy image --image-src docker --scanners vuln \
             --severity HIGH,CRITICAL --exit-code 1 "$IMAGE_ID"
 
