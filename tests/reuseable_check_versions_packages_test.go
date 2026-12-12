@@ -1,8 +1,9 @@
 package workflows
 
 import (
-	"net/http"
-	"net/http/httptest"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,42 +11,105 @@ import (
 	"testing"
 )
 
-func TestPackageUpdaterDownloadRejectsErrors(t *testing.T) {
-	workflow := readReusableWorkflow(t, "../.github/workflows/reuseable-check-versions-packages.yml")
-	var script string
-	for _, step := range workflow.Jobs["check-versions"].Steps {
-		if step.Name == "Download cardano-up" {
-			start := strings.LastIndex(step.Run, "\ncurl ")
-			if start < 0 {
-				t.Fatal("asset download missing")
+func TestPackageWorkflowsUseVerifiedCLI(t *testing.T) {
+	for file, job := range map[string]string{"reuseable-package-validate.yml": "validate", "reuseable-check-versions-packages.yml": "check-versions"} {
+		wf := readReusableWorkflow(t, "../.github/workflows/"+file)
+		installed, validated := false, false
+		for _, step := range wf.Jobs[job].Steps {
+			if step.Uses == "$/setup-cardano-up" && step.ID == "cli" && step.With["repository"] == "${{ inputs.cardano-up-repo }}" && step.With["version"] == "${{ inputs.cardano-up-version }}" {
+				installed = true
 			}
-			script = step.Run[start:]
+			if strings.Contains(step.Run, " validate ") {
+				validated = installed && step.Env["CARDANO_UP"] == "${{ steps.cli.outputs.path }}" && strings.Contains(step.Run, `"$CARDANO_UP" validate`)
+			}
+		}
+		if !validated {
+			t.Errorf("%s must use the verified tool outside the checkout", file)
 		}
 	}
-	if script == "" {
-		t.Fatal("download step missing")
+}
+
+func TestPackageUpdaterDownloadRejectsErrors(t *testing.T) {
+	action := readCompositeAction(t, "../setup-cardano-up/action.yml")
+	if len(action.Runs.Steps) != 1 {
+		t.Fatal("expected one installer")
 	}
-	for _, test := range []struct {
-		name string
-		code int
-		body string
-		fail bool
+	const valid = "#!/bin/sh\n[ \"$1\" = --help ] && [ -z \"${GH_TOKEN-}\" ] && touch \"$MARKER\"\n"
+	for _, tc := range []struct {
+		name, version string
+		pass          bool
 	}{
-		{"executable", http.StatusOK, "#!/bin/sh\n[ \"$1\" = --help ]\n", false},
-		{"HTTP error", http.StatusInternalServerError, "unavailable", true},
-		{"invalid executable", http.StatusOK, "invalid-binary-content", true},
+		{"latest", "latest", true}, {"specific", "v1.2.3", true}, {"missing digest", "latest", false},
+		{"bad digest", "latest", false}, {"tampered", "latest", false}, {"wrong architecture", "latest", false},
+		{"two assets", "latest", false}, {"unavailable", "latest", false}, {"invalid executable", "latest", false},
+		{"wrong tag", "v1.2.4", false}, {"invalid tag", "../latest", false}, {"mutable", "latest", false}, {"unverified", "latest", false},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.WriteHeader(test.code)
-				_, _ = w.Write([]byte(test.body))
-			}))
-			defer server.Close()
-			cmd := exec.Command("bash", "-e", "-o", "pipefail", "-c", script)
-			cmd.Dir = t.TempDir()
-			cmd.Env = append(os.Environ(), "DOWNLOAD_URL="+server.URL)
-			if out, err := cmd.CombinedOutput(); (err != nil) != test.fail {
-				t.Fatalf("download error=%v want failure=%v\n%s", err, test.fail, out)
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			write := func(name, content string, mode os.FileMode) {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(content), mode); err != nil {
+					t.Fatal(err)
+				}
+			}
+			body := valid
+			if tc.name == "invalid executable" {
+				body = "invalid-binary-content\n"
+			}
+			sum := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(body)))
+			asset := map[string]any{"name": "cardano-up-v1.2.3-linux-amd64", "id": 42, "digest": sum}
+			assets := []any{asset}
+			switch tc.name {
+			case "missing digest":
+				delete(asset, "digest")
+			case "bad digest":
+				asset["digest"] = "sha256:123"
+			case "tampered":
+				body += "# changed\n"
+			case "wrong architecture":
+				asset["name"] = "cardano-up-v1.2.3-linux-arm64"
+			case "two assets":
+				assets = append(assets, asset)
+			}
+			meta, err := json.Marshal(map[string]any{"immutable": tc.name != "mutable", "draft": false, "tag_name": "v1.2.3", "assets": assets})
+			if err != nil {
+				t.Fatal(err)
+			}
+			write("release.json", string(meta), 0o600)
+			write("asset", body, 0o600)
+			write("gh", `#!/bin/sh
+set -eu
+case "$*" in
+  "api repos/owner/tool/releases/$LOOKUP") cat "$RUNNER_TEMP/release.json" ;;
+  "api -H Accept: application/octet-stream repos/owner/tool/releases/assets/42")
+    test "$SCENARIO" != unavailable
+    cat "$RUNNER_TEMP/asset" ;;
+  "release verify-asset v1.2.3 "*" -R owner/tool")
+    test "$SCENARIO" != unverified
+    cmp "$4" "$RUNNER_TEMP/asset" ;;
+  *) exit 7 ;;
+esac
+`, 0o700)
+			lookup := "latest"
+			if tc.version != "latest" {
+				lookup = "tags/" + tc.version
+			}
+			output := filepath.Join(dir, "output")
+			marker := filepath.Join(dir, "executed")
+			cmd := exec.CommandContext(t.Context(), "bash", "-c", action.Runs.Steps[0].Run)
+			cmd.Dir = dir
+			cmd.Env = []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "RUNNER_TEMP=" + dir, "GITHUB_OUTPUT=" + output, "MARKER=" + marker, "SCENARIO=" + tc.name, "CARDANO_UP_REPO=owner/tool", "CARDANO_UP_VERSION=" + tc.version, "GH_TOKEN=fixture", "LOOKUP=" + lookup}
+			out, err := cmd.CombinedOutput()
+			if (err == nil) != tc.pass {
+				t.Fatalf("success=%v want %t: %s", err == nil, tc.pass, out)
+			}
+			got, _ := os.ReadFile(output)
+			_, ran := os.Stat(marker)
+			if tc.pass {
+				if ran != nil || !strings.HasPrefix(string(got), "path="+dir+"/cardano-up.") {
+					t.Fatalf("no verified CLI output %q: %v", got, ran)
+				}
+			} else if len(got) != 0 || ran == nil {
+				t.Fatal("executed or exported an unverified asset")
 			}
 		})
 	}
@@ -132,7 +196,7 @@ esac
 			cmd := exec.Command("bash", "-e", "-o", "pipefail", "-c", script)
 			cmd.Dir = root
 			cmd.Env = append(env, "PATH="+filepath.Join(root, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"),
-				"UPSTREAM_CONFIG=upstream.json", "PACKAGES_DIR=packages", "ADD_VERSION_SCRIPT=./add-version.sh",
+				"CARDANO_UP="+filepath.Join(root, "cardano-up"), "UPSTREAM_CONFIG=upstream.json", "PACKAGES_DIR=packages", "ADD_VERSION_SCRIPT=./add-version.sh",
 				"BASE_BRANCH=main", "GIT_USER_NAME=Updater", "GIT_USER_EMAIL=updater@example.com", "VALIDATE_ARGS=-D",
 				"FAKE_PR_CREATED_FILE="+filepath.Join(root, "pr-created"))
 			out, err := cmd.CombinedOutput()

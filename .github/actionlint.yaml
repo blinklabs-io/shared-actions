@@ -39,3 +39,9 @@ paths:
   .github/workflows/reuseable-publish-docker-multiarch.yml:
     ignore:
       - 'specifying action "\$/docker-publish-(build|manifest|scan)" in invalid format because ref is missing'
+  .github/workflows/reuseable-package-validate.yml:
+    ignore:
+      - 'specifying action "\$/setup-cardano-up" in invalid format because ref is missing'
+  .github/workflows/reuseable-check-versions-packages.yml:
+    ignore:
+      - 'specifying action "\$/setup-cardano-up" in invalid format because ref is missing'

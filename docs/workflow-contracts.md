@@ -49,6 +49,16 @@ For a local OCI export, set `publish: false` and provide an `oci-archive`
 path. The pilot workflow verifies the digest and Linux architecture of those
 archives on both runners.
 
+## Package validation and version updates
+
+Both workflows use the [cardano-up installer](../setup-cardano-up/action.yml).
+The runner needs Bash, jq, sha256sum and a GitHub CLI supporting
+`gh release verify-asset`. Use `latest` or an immutable tag with exactly one
+`cardano-up-<tag>-linux-amd64` asset. The installer verifies the SHA-256 digest
+and GitHub release attestation before running the CLI. A mutable release or
+missing verification data stops the job. The updater's optional PR credential
+is never a download credential.
+
 ## Flutter APK builds
 
 The [Flutter workflow](../.github/workflows/reuseable-flutter.yml) accepts an
