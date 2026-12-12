@@ -42,6 +42,16 @@ on:
         required: false
         type: string
         default: ""
+      smoke-test-script:
+        description: Workspace-relative Bash script to test each loaded image using IMAGE_ID and ARCH.
+        required: false
+        type: string
+        default: ""
+      scan-image:
+        description: Fail on HIGH or CRITICAL vulnerabilities in each local image.
+        required: false
+        type: boolean
+        default: false
       max-parallel:
         description: Maximum number of architecture builds to run concurrently.
         required: false
@@ -70,13 +80,13 @@ jobs:
       - name: Run pre-build check
         shell: bash
         env:
-          PRE_BUILD_SCRIPT: ${{ inputs.pre-build-script }}
-        run: |
+          CHECK_SCRIPT: ${{ inputs.pre-build-script }}
+        run: &run-check-script |
           workspace=$(realpath "$GITHUB_WORKSPACE")
-          if [[ "$PRE_BUILD_SCRIPT" == /* ]] ||
-             ! script=$(realpath "$workspace/$PRE_BUILD_SCRIPT") ||
+          if [[ "$CHECK_SCRIPT" == /* ]] ||
+             ! script=$(realpath "$workspace/$CHECK_SCRIPT") ||
              [[ "$script" != "$workspace/"* || ! -f "$script" ]]; then
-            echo '::error::pre-build-script must resolve to a file inside the checkout'
+            echo '::error::check script must resolve to a file inside the checkout'
             exit 1
           fi
           bash -e -o pipefail -- "$script"
@@ -148,10 +158,12 @@ jobs:
             suffix=-${{ matrix.arch == 'arm64' && 'arm64v8' || 'amd64' }}
 
       - name: Build Docker image
+        id: image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0 https://github.com/docker/build-push-action/releases/tag/v7.4.0
         with:
           context: .
           push: false
+          load: ${{ inputs.smoke-test-script != '' || inputs.scan-image }}
           platforms: linux/${{ matrix.arch }}
           target: ${{ inputs.build-target }}
           build-args: ${{ inputs.build-args }}
@@ -159,3 +171,41 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=buildkit-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=buildkit-${{ matrix.arch }}
+
+      - name: Verify local image
+        if: inputs.smoke-test-script != '' || inputs.scan-image
+        shell: bash
+        env:
+          IMAGE_ID: ${{ steps.image.outputs.imageid }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          if [[ ! "$IMAGE_ID" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo '::error::Build did not return a valid image ID'
+            exit 1
+          fi
+          actual=$(docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}}' "$IMAGE_ID")
+          if [[ "$actual" != "$IMAGE_ID linux/$ARCH" ]]; then
+            echo '::error::Local image does not match the build ID and platform'
+            exit 1
+          fi
+
+      - name: Scan image
+        if: inputs.scan-image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_IMAGE_SRC: docker
+        with:
+          version: v0.72.0
+          image-ref: ${{ steps.image.outputs.imageid }}
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+
+      - name: Smoke test image
+        if: inputs.smoke-test-script != ''
+        shell: bash
+        env:
+          CHECK_SCRIPT: ${{ inputs.smoke-test-script }}
+          IMAGE_ID: ${{ steps.image.outputs.imageid }}
+          ARCH: ${{ matrix.arch }}
+        run: *run-check-script

@@ -12,6 +12,20 @@ For branch protection, require the `build` check for each configured
 architecture under the caller job. A failed pre-build check makes those checks
 fail before checkout or image building.
 
+Two optional checks use the image built on each runner. With both omitted,
+the build skips loading the image. Enabling either check loads it once and
+verifies its local ID and Linux architecture. No registry login is required.
+
+- `scan-image: true` runs Trivy against that local image before any smoke
+  script runs. HIGH and CRITICAL vulnerabilities fail the build.
+- `smoke-test-script: .github/scripts/test-image.sh` runs a Bash script from
+  the checkout with `IMAGE_ID` and `ARCH` (`amd64` or `arm64`) in its environment.
+  For example, a CLI image can run `docker run --rm --pull=never "$IMAGE_ID" --help`.
+  Include the script in any pull request path filters.
+
+Both script inputs run with Bash error and pipeline failure handling. Use
+read-only pull request jobs without secrets for scripts from the checkout.
+
 ## Docker publishing builds
 
 The image-only and Go binary publishers use the same native image build
