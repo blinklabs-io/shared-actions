@@ -587,10 +587,46 @@ jobs:
           subject-digest: ${{ steps.push-extra.outputs.digest }}
           push-to-registry: true
 
+  scan-images:
+    if: inputs.publish-container-image
+    needs: [build-image-amd64, build-image-arm64]
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-26.04
+            digest: ${{ needs.build-image-amd64.outputs.digest }}
+            extra-digest: ${{ needs.build-image-amd64.outputs.extra-digest }}
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            digest: ${{ needs.build-image-arm64.outputs.digest }}
+            extra-digest: ${{ needs.build-image-arm64.outputs.extra-digest }}
+    steps:
+      - name: Scan GHCR image (${{ matrix.arch }})
+        uses: $/docker-publish-scan
+        with:
+          image: ${{ github.repository }}
+          arch: ${{ matrix.arch }}
+          digest: ${{ matrix.digest }}
+      - name: Scan extra GHCR image (${{ matrix.arch }})
+        if: inputs.extra-image-target != ''
+        uses: $/docker-publish-scan
+        with:
+          image: ${{ github.repository }}
+          arch: ${{ matrix.arch }}
+          digest: ${{ matrix.extra-digest }}
+          variant: extra
+
   image-manifest:
     if: inputs.publish-container-image
     runs-on: ubuntu-26.04
-    needs: [build-image-amd64, build-image-arm64]
+    needs: [build-image-amd64, build-image-arm64, scan-images]
     permissions:
       contents: read
       packages: write

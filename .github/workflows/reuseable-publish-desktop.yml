@@ -729,8 +729,66 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
-  build-image-manifest:
+  scan-images:
+    # Trivy resolves a multi-arch tag to linux/amd64 only, so scanning the
+    # merged manifest would silently skip the arm64 filesystem and package set.
+    # This matrix scans each per-architecture image on its native runner and
+    # uploads a distinct SARIF category per arch so both result sets are kept.
+    #
+    # The job itself is intentionally NOT gated on enable-trivy-scan: it is a
+    # required dependency of finalize-release, and a skipped dependency would
+    # skip finalize-release too (leaving the release drafted forever). Instead
+    # the scan/upload STEPS are gated, so with scanning disabled the job still
+    # completes successfully as a no-op and the release gate stays intact.
     needs: [build-images]
+    permissions:
+      contents: read
+      packages: read
+      # Trivy uploads its SARIF report to the Security tab.
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-26.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Download image digest
+        if: inputs.enable-trivy-scan
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-image-digest-${{ inputs.application-name }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/desktop-image-digests
+      - name: Read image digest
+        id: image-digest
+        if: inputs.enable-trivy-scan
+        env:
+          IMAGE_ARCH: ${{ matrix.arch }}
+        run: |
+          path="$RUNNER_TEMP/desktop-image-digests/$IMAGE_ARCH.digest"
+          if [[ ! -f "$path" ]]; then
+            echo "Missing image digest for $IMAGE_ARCH" >&2
+            exit 1
+          fi
+          digest=$(< "$path")
+          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "Invalid image digest for $IMAGE_ARCH" >&2
+            exit 1
+          fi
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+      - name: Scan GHCR image (${{ matrix.arch }})
+        if: inputs.enable-trivy-scan
+        uses: $/docker-publish-scan
+        with:
+          image: ${{ github.repository }}
+          arch: ${{ matrix.arch }}
+          digest: ${{ steps.image-digest.outputs.digest }}
+
+  build-image-manifest:
+    needs: [build-images, scan-images]
     permissions:
       contents: read
       packages: write
@@ -819,86 +877,6 @@ jobs:
           repository: ${{ inputs.docker-image }}
           readme-filepath: ./README.md
           short-description: ${{ inputs.description }}
-
-  scan-images:
-    # Trivy resolves a multi-arch tag to linux/amd64 only, so scanning the
-    # merged manifest would silently skip the arm64 filesystem and package set.
-    # This matrix scans each per-architecture image on its native runner and
-    # uploads a distinct SARIF category per arch so both result sets are kept.
-    #
-    # The job itself is intentionally NOT gated on enable-trivy-scan: it is a
-    # required dependency of finalize-release, and a skipped dependency would
-    # skip finalize-release too (leaving the release drafted forever). Instead
-    # the scan/upload STEPS are gated, so with scanning disabled the job still
-    # completes successfully as a no-op and the release gate stays intact.
-    needs: [build-images]
-    permissions:
-      contents: read
-      packages: read
-      # Trivy uploads its SARIF report to the Security tab.
-      security-events: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-latest
-            arch: amd64
-          - runner: ubuntu-24.04-arm
-            arch: arm64
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - name: Login to GHCR
-        if: inputs.enable-trivy-scan
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0 https://github.com/docker/login-action/releases/tag/v4.8.0
-        with:
-          username: ${{ github.repository_owner }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-          registry: ghcr.io
-      - name: Download image digest
-        if: inputs.enable-trivy-scan
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: desktop-image-digest-${{ inputs.application-name }}-${{ matrix.arch }}
-          path: ${{ runner.temp }}/desktop-image-digests
-      - name: Read image digest
-        id: image-digest
-        if: inputs.enable-trivy-scan
-        env:
-          IMAGE_ARCH: ${{ matrix.arch }}
-        run: |
-          path="$RUNNER_TEMP/desktop-image-digests/$IMAGE_ARCH.digest"
-          if [[ ! -f "$path" ]]; then
-            echo "Missing image digest for $IMAGE_ARCH" >&2
-            exit 1
-          fi
-          digest=$(< "$path")
-          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-            echo "Invalid image digest for $IMAGE_ARCH" >&2
-            exit 1
-          fi
-          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
-      - name: Run Trivy vulnerability scanner (${{ matrix.arch }})
-        if: inputs.enable-trivy-scan
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0 https://github.com/aquasecurity/trivy-action/releases/tag/v0.36.0
-        env:
-          # The digest resolves to an OCI index containing the platform image
-          # and attestations. Pin the architecture of the platform child.
-          TRIVY_PLATFORM: 'linux/${{ matrix.arch }}'
-        with:
-          scan-type: 'image'
-          scan-ref: 'ghcr.io/${{ github.repository }}@${{ steps.image-digest.outputs.digest }}'
-          format: 'sarif'
-          output: 'trivy-results-${{ matrix.arch }}.sarif'
-          ignore-unfixed: true
-          severity: 'HIGH,CRITICAL'
-      - name: Upload Trivy scan results to GitHub Security tab (${{ matrix.arch }})
-        # Distinct category per arch: upload-sarif keys results by category, so a
-        # shared category would let the arm64 upload overwrite the amd64 one.
-        if: always() && inputs.enable-trivy-scan
-        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3 https://github.com/github/codeql-action/releases/tag/codeql-bundle-v4.39.3
-        with:
-          sarif_file: 'trivy-results-${{ matrix.arch }}.sarif'
-          category: 'trivy-${{ matrix.arch }}'
 
   finalize-release:
     runs-on: ubuntu-latest
