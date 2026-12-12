@@ -126,6 +126,15 @@ jobs:
             amd64|arm64) ;;
             *) echo "::error::unsupported architecture '$ARCH'; use amd64 or arm64"; exit 1 ;;
           esac
+      # On a cache miss the installer creates and removes ./trivy.
+      # Install before checkout so a caller's trivy/ directory survives.
+      - name: Install Trivy
+        if: inputs.scan-image
+        uses: aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514 # v0.2.6
+        with:
+          version: v0.72.0
+          cache: true
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 https://github.com/actions/checkout/releases/tag/v7.0.1
         with:
           fetch-depth: '0'
@@ -189,17 +198,27 @@ jobs:
             exit 1
           fi
 
+      - name: Select daily vulnerability database cache
+        if: inputs.scan-image
+        id: scan-cache
+        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Trivy database
+        if: inputs.scan-image
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/trivy/db
+          key: docker-ci-trivy-db-${{ steps.scan-cache.outputs.day }}
+          restore-keys: docker-ci-trivy-db-
+
       - name: Scan image
         if: inputs.scan-image
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        shell: bash
         env:
-          TRIVY_IMAGE_SRC: docker
-        with:
-          version: v0.72.0
-          image-ref: ${{ steps.image.outputs.imageid }}
-          scanners: vuln
-          severity: HIGH,CRITICAL
-          exit-code: '1'
+          IMAGE_ID: ${{ steps.image.outputs.imageid }}
+        run: |
+          trivy image --image-src docker --scanners vuln \
+            --severity HIGH,CRITICAL --exit-code 1 "$IMAGE_ID"
 
       - name: Smoke test image
         if: inputs.smoke-test-script != ''

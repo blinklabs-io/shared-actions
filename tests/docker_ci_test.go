@@ -72,10 +72,11 @@ func testDockerCIScript(t *testing.T, job, name, input string) {
 
 	root := t.TempDir()
 	workspace := filepath.Join(root, "workspace")
-	if err := os.Mkdir(workspace, 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(workspace, "trivy"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	for path, body := range map[string]string{
+		"workspace/trivy/smoke.sh":   `printf 'caller script'`,
 		"workspace/check image.sh":   `printf 'checked image'`,
 		"workspace/fail.sh":          `exit 17`,
 		"workspace/command-fails.sh": "false\nprintf 'masked failure'",
@@ -94,6 +95,7 @@ func testDockerCIScript(t *testing.T, job, name, input string) {
 		name, path, output string
 		status             int
 	}{
+		{"installer directory", "trivy/smoke.sh", "caller script", 0},
 		{"workspace script", "check image.sh", "checked image", 0},
 		{"manifest failure", "fail.sh", "", 17},
 		{"failed command before success", "command-fails.sh", "", 1},
@@ -184,6 +186,13 @@ func TestDockerCIOptionalImageChecks(t *testing.T) {
 	var order []string
 	for _, step := range workflow.Jobs["build"].Steps {
 		switch {
+		case strings.HasPrefix(step.Uses, "aquasecurity/setup-trivy@"):
+			if step.If != "inputs.scan-image" || step.With["version"] != "v0.72.0" || step.With["cache"] != "true" {
+				t.Fatalf("unexpected Trivy install: %+v", step)
+			}
+		case strings.HasPrefix(step.Uses, "actions/checkout@"):
+			order = append(order, "Checkout")
+			continue
 		case strings.HasPrefix(step.Uses, "docker/build-push-action@"):
 			if step.ID != "image" ||
 				step.With["load"] != "${{ "+enabled+" }}" ||
@@ -198,15 +207,16 @@ func TestDockerCIOptionalImageChecks(t *testing.T) {
 				t.Fatalf("verification must bind the current local build: %+v", step)
 			}
 			testLocalImageID(t, step.Run)
-		case strings.HasPrefix(step.Uses, "aquasecurity/trivy-action@"):
-			if step.If != "inputs.scan-image" ||
-				step.With["image-ref"] != image ||
-				step.Env["TRIVY_IMAGE_SRC"] != "docker" ||
-				step.With["scanners"] != "vuln" ||
-				step.With["severity"] != "HIGH,CRITICAL" ||
-				step.With["exit-code"] != "1" {
+		case step.ID == "scan-cache" || strings.HasPrefix(step.Uses, "actions/cache@"):
+			if step.If != "inputs.scan-image" {
+				t.Fatalf("unexpected unconditional scanner cache: %+v", step)
+			}
+			continue
+		case step.Name == "Scan image":
+			if step.If != "inputs.scan-image" || step.Env["IMAGE_ID"] != image {
 				t.Fatalf("unexpected Trivy gate: %+v", step)
 			}
+			testDockerCIScan(t, step.Run)
 		case step.Name == "Smoke test image":
 			if step.If != "inputs.smoke-test-script != ''" ||
 				step.Env["IMAGE_ID"] != image ||
@@ -218,7 +228,7 @@ func TestDockerCIOptionalImageChecks(t *testing.T) {
 		}
 		order = append(order, step.Name)
 	}
-	if got := strings.Join(order, ","); got != "Build Docker image,Verify local image,Scan image,Smoke test image" {
+	if got := strings.Join(order, ","); got != "Install Trivy,Checkout,Build Docker image,Verify local image,Scan image,Smoke test image" {
 		t.Fatalf("image checks out of order or missing: %s", got)
 	}
 }
@@ -253,5 +263,30 @@ echo "$INSPECT"
 				t.Fatalf("verification: %v %s", err, out)
 			}
 		})
+	}
+}
+
+func testDockerCIScan(t *testing.T, script string) {
+	t.Helper()
+	root := t.TempDir()
+	stub := `#!/bin/bash
+printf '%s\n' "$@"
+exit 17
+`
+	if err := os.WriteFile(filepath.Join(root, "trivy"), []byte(stub), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	id := "sha256:" + strings.Repeat("b", 64)
+	cmd := exec.CommandContext(t.Context(), "bash", "-eo", "pipefail", "-c", script)
+	cmd.Dir = root
+	cmd.Env = []string{"PATH=" + root, "IMAGE_ID=" + id}
+	out, err := cmd.CombinedOutput()
+	exit, ok := err.(*exec.ExitError)
+	if !ok || exit.ExitCode() != 17 {
+		t.Fatalf("expected scanner failure to propagate, got %v: %s", err, out)
+	}
+	want := []string{"image", "--image-src", "docker", "--scanners", "vuln", "--severity", "HIGH,CRITICAL", "--exit-code", "1", id}
+	if string(out) != strings.Join(want, "\n")+"\n" {
+		t.Fatalf("unexpected scan arguments: %s", out)
 	}
 }
