@@ -421,7 +421,7 @@ func TestWindowsReleaseSigningOrder(t *testing.T) {
 				t.Fatalf("unexpected signing payloads: %q", step.With["files"])
 			}
 			signer = step.Uses
-			if signer != "blinklabs-io/shared-actions/sign-windows@9a7fa90b2295bd3ca3c411fe8c1c0b003325d775" {
+			if signer != "$/sign-windows" {
 				t.Fatalf("unexpected Windows signer %q", signer)
 			}
 		case "Sign Windows MSI":

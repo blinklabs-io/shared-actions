@@ -5,6 +5,9 @@ self-hosted-runner:
 
 # actionlint 1.7.12 does not yet recognize GitHub's self-repository syntax.
 paths:
+  .github/workflows/test-docker-publisher-build.yml:
+    ignore:
+      - 'specifying action "\$/docker-publish-build" in invalid format because ref is missing'
   .github/workflows/reuseable-go-ci.yml:
     ignore:
       - 'specifying action "\$/go-format" in invalid format because ref is missing'
@@ -24,6 +27,7 @@ paths:
     ignore:
       - 'specifying action "\$/macos-release" in invalid format because ref is missing'
       - 'reusable workflow call.*\$/\.github/workflows/reuseable-(build|attest)-linux-packages.yml'
+      - 'specifying action "\$/sign-windows" in invalid format because ref is missing'
   .github/workflows/reuseable-build-linux-packages.yml:
     ignore:
       - 'specifying action "\$/linux-packages/(build|verify)" in invalid format because ref is missing'

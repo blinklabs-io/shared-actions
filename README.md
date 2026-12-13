@@ -5,7 +5,8 @@ Flutter, Helm, and dependency updates.
 
 ## Use a workflow
 
-Call a workflow at the job level and pin it to a reviewed full commit SHA:
+Call a workflow at the job level. Use `@main` to adopt changes on new runs or
+use a reviewed full commit SHA for a fixed version.
 
 ```yaml
 name: CI
@@ -14,10 +15,21 @@ permissions:
   contents: read
 jobs:
   test:
-    uses: blinklabs-io/shared-actions/.github/workflows/reuseable-go-ci.yml@<full-commit-sha>
+    uses: blinklabs-io/shared-actions/.github/workflows/reuseable-go-ci.yml@main
     with:
       module-directories: '["."]'
 ```
+
+The [action lockfile](.github/workflows/actions.lock) records external action
+dependencies in this repository, including actions used by composites. It does
+not lock a caller's choice of reusable workflow revision. Same-repository
+`$/` actions follow the running workflow's commit.
+
+When dependencies change, run `gh actions-lock` from the repository root,
+review the generated diff and run `gh actions-lock --verify`. Install the
+[GitHub CLI extension](https://docs.github.com/en/actions/how-tos/secure-your-work/lock-workflow-dependencies)
+with `gh extension install github/gh-actions-lock`. Keep changes to `main`
+compatible with existing callers, including release and signing jobs.
 
 Browse [workflow definitions](.github/workflows) for inputs, defaults, secrets,
 and permissions. The caller controls triggers and supplies required permissions

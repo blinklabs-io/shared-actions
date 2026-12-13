@@ -45,7 +45,7 @@ jobs:
           path: pilot-source
       - name: Build an OCI archive
         id: image
-        uses: ./docker-publish-build
+        uses: $/docker-publish-build
         with:
           context: pilot-source
           oci-archive: ${{ runner.temp }}/pilot-image.tar
