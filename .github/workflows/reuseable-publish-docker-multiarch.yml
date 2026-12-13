@@ -209,9 +209,35 @@ jobs:
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
 
+  scan-images:
+    needs: [build-amd64, build-arm64]
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-26.04
+            digest: ${{ needs.build-amd64.outputs.digest }}
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            digest: ${{ needs.build-arm64.outputs.digest }}
+    steps:
+      - name: Scan GHCR image (${{ matrix.arch }})
+        if: inputs.enable-trivy-scan
+        uses: $/docker-publish-scan
+        with:
+          image: ${{ inputs.ghcr-image }}
+          arch: ${{ matrix.arch }}
+          digest: ${{ matrix.digest }}
+
   multi-arch-manifest:
     runs-on: ubuntu-26.04
-    needs: [build-amd64, build-arm64]
+    needs: [build-amd64, build-arm64, scan-images]
     permissions:
       contents: read
       packages: write
@@ -375,48 +401,6 @@ jobs:
           repository: ${{ inputs.docker-image }}
           readme-filepath: ${{ inputs.readme-filepath }}
           short-description: ${{ inputs.description }}
-
-  scan-images:
-    needs: [multi-arch-manifest, build-amd64, build-arm64]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: read
-      security-events: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: amd64
-            digest: ${{ needs.build-amd64.outputs.digest }}
-          - arch: arm64
-            digest: ${{ needs.build-arm64.outputs.digest }}
-    steps:
-      - name: Login to GHCR
-        if: inputs.enable-trivy-scan
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Run Trivy vulnerability scanner (${{ matrix.arch }})
-        if: inputs.enable-trivy-scan
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        env:
-          TRIVY_PLATFORM: linux/${{ matrix.arch }}
-        with:
-          scan-type: image
-          scan-ref: ghcr.io/${{ inputs.ghcr-image }}@${{ matrix.digest }}
-          format: sarif
-          output: trivy-results-${{ matrix.arch }}.sarif
-          ignore-unfixed: true
-          severity: HIGH,CRITICAL
-      - name: Upload Trivy scan results (${{ matrix.arch }})
-        if: always() && inputs.enable-trivy-scan
-        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
-        with:
-          sarif_file: trivy-results-${{ matrix.arch }}.sarif
-          category: trivy-${{ matrix.arch }}
 
   github-release:
     runs-on: ubuntu-latest

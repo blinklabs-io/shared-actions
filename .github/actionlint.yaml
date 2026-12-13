@@ -22,7 +22,7 @@ paths:
       - 'specifying action "\$/(macos-package(/build)?|macos-release)" in invalid format because ref is missing'
   .github/workflows/reuseable-publish-desktop.yml:
     ignore:
-      - 'specifying action "\$/macos-release" in invalid format because ref is missing'
+      - 'specifying action "\$/(macos-release|docker-publish-scan)" in invalid format because ref is missing'
       - 'reusable workflow call.*\$/\.github/workflows/reuseable-(build|attest)-linux-packages.yml'
   .github/workflows/reuseable-build-linux-packages.yml:
     ignore:
@@ -35,7 +35,13 @@ paths:
       - 'specifying action "\$/macos-release" in invalid format because ref is missing'
   .github/workflows/reuseable-publish.yml:
     ignore:
-      - 'specifying action "\$/docker-publish-(build|manifest)" in invalid format because ref is missing'
+      - 'specifying action "\$/docker-publish-(build|manifest|scan)" in invalid format because ref is missing'
   .github/workflows/reuseable-publish-docker-multiarch.yml:
     ignore:
-      - 'specifying action "\$/docker-publish-(build|manifest)" in invalid format because ref is missing'
+      - 'specifying action "\$/docker-publish-(build|manifest|scan)" in invalid format because ref is missing'
+  .github/workflows/reuseable-package-validate.yml:
+    ignore:
+      - 'specifying action "\$/setup-cardano-up" in invalid format because ref is missing'
+  .github/workflows/reuseable-check-versions-packages.yml:
+    ignore:
+      - 'specifying action "\$/setup-cardano-up" in invalid format because ref is missing'

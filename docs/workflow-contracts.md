@@ -35,9 +35,30 @@ The common manifest action joins those digests under the registry tags supplied
 by each publisher. Release triggers, authentication, attestations, and tag
 promotion stay in the caller.
 
+The [shared release scan](../docker-publish-scan/action.yml) checks each GHCR
+build digest on its native Linux architecture before promoting manifest tags.
+Architecture images have already been pushed at this point. Trivy reports
+fixable findings of all severities to GitHub Security. Findings do not block a
+release, but a scan or SARIF upload error blocks promotion. Extra Go image
+variants have separate reports. Binary-only releases skip image scanning.
+Callers must grant `security-events: write` for SARIF upload, including when a
+scan is disabled, because GitHub validates the reusable workflow's permissions
+before evaluating job conditions.
+
 For a local OCI export, set `publish: false` and provide an `oci-archive`
 path. The pilot workflow verifies the digest and Linux architecture of those
 archives on both runners.
+
+## Package validation and version updates
+
+Both workflows use the [cardano-up installer](../setup-cardano-up/action.yml).
+The runner needs Bash, jq, sha256sum and a GitHub CLI supporting
+`gh release verify-asset`. Use `latest` or an immutable tag with exactly one
+`cardano-up-<tag>-linux-amd64` asset. In filenames the publisher replaces
+`+` with `_`. The installer verifies the SHA-256 digest and GitHub release
+attestation against the original tag before running the CLI. A mutable release or
+missing verification data stops the job. The updater's optional PR credential
+is never a download credential.
 
 ## Flutter APK builds
 

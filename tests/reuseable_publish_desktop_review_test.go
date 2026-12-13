@@ -227,35 +227,15 @@ func TestImageScanEnabled(t *testing.T) {
 			t.Errorf("scan-images matrix does not cover arch %q; got %v", want, arches)
 		}
 	}
-	var sawTrivy, archScanRef, archCategory, archPlatform bool
+	if !decodeNeeds(t, wf.Jobs["build-image-manifest"].Needs)["scan-images"] {
+		t.Fatal("desktop manifest must wait for scans")
+	}
 	for _, s := range job.Steps {
-		if strings.Contains(s.Uses, "aquasecurity/trivy-action") {
-			sawTrivy = true
-			if s.With["scan-ref"] == "ghcr.io/${{ github.repository }}@${{ steps.image-digest.outputs.digest }}" {
-				archScanRef = true
-			}
-			// Trivy must scan this row's platform child; otherwise it defaults
-			// to linux/amd64 and fails to find an amd64 child in the arm64 index.
-			if strings.Contains(s.Env["TRIVY_PLATFORM"], "${{ matrix.arch }}") {
-				archPlatform = true
-			}
-		}
-		if strings.Contains(s.Uses, "upload-sarif") && strings.Contains(s.With["category"], "${{ matrix.arch }}") {
-			archCategory = true
+		if s.Uses == "$/docker-publish-scan" && s.With["image"] == "${{ github.repository }}" && s.With["arch"] == "${{ matrix.arch }}" && s.With["digest"] == "${{ steps.image-digest.outputs.digest }}" {
+			return
 		}
 	}
-	if !sawTrivy {
-		t.Error("scan-images does not run the Trivy scanner")
-	}
-	if !archScanRef {
-		t.Error("Trivy scan-ref must target the immutable digest from the architecture build")
-	}
-	if !archPlatform {
-		t.Error("Trivy must set TRIVY_PLATFORM to linux/${{ matrix.arch }} so the arm64 scan resolves the arm64 child instead of Trivy's linux/amd64 default")
-	}
-	if !archCategory {
-		t.Error("SARIF upload must use a per-architecture category so the arm64 results do not overwrite amd64")
-	}
+	t.Fatal("desktop scan must use the current architecture's artifact digest")
 }
 
 // TestLeastPrivilegeJobPermissions asserts the release jobs drop the unused
@@ -333,29 +313,10 @@ func TestScanImagesNoOpWhenDisabled(t *testing.T) {
 			"stranding a tagged release in draft. Guard the steps instead.", job.If)
 	}
 
-	// The operational steps must carry the guard so a disabled scan is a no-op
-	// rather than a failure. Locate them by their action, independent of order.
-	var trivyIf, uploadIf string
-	var sawTrivy, sawUpload bool
 	for _, s := range job.Steps {
-		switch {
-		case strings.Contains(s.Uses, "aquasecurity/trivy-action"):
-			trivyIf, sawTrivy = s.If, true
-		case strings.Contains(s.Uses, "upload-sarif"):
-			uploadIf, sawUpload = s.If, true
+		if s.If != "inputs.enable-trivy-scan" {
+			t.Errorf("unguarded scan step %q", s.Name)
 		}
-	}
-	if !sawTrivy {
-		t.Fatal("scan-images has no Trivy scan step")
-	}
-	if !sawUpload {
-		t.Fatal("scan-images has no SARIF upload step")
-	}
-	if !strings.Contains(trivyIf, "inputs.enable-trivy-scan") {
-		t.Errorf("Trivy scan step must be guarded by inputs.enable-trivy-scan so a disabled scan is a no-op; got if: %q", trivyIf)
-	}
-	if !strings.Contains(uploadIf, "inputs.enable-trivy-scan") {
-		t.Errorf("SARIF upload step must be guarded by inputs.enable-trivy-scan so a disabled scan is a no-op; got if: %q", uploadIf)
 	}
 }
 

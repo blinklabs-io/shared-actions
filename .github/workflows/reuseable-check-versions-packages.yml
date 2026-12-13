@@ -63,7 +63,7 @@ on:
         default: "blinklabs-io/cardano-up"
       cardano-up-version:
         description: >-
-          cardano-up release to download. Use "latest" for the newest release,
+          Immutable cardano-up release to verify. Use "latest" for the newest release,
           or a specific tag (e.g. "v0.15.0").
         required: false
         type: string
@@ -100,37 +100,12 @@ jobs:
           token: ${{ secrets.token || github.token }}
           persist-credentials: false
 
-      - name: Download cardano-up
-        env:
-          CARDANO_UP_REPO: ${{ inputs.cardano-up-repo }}
-          CARDANO_UP_VERSION: ${{ inputs.cardano-up-version }}
-          GH_TOKEN: ${{ secrets.token || github.token }}
-        run: |
-          set -euo pipefail
-          if [[ "$CARDANO_UP_VERSION" == "latest" ]]; then
-            API_URL="https://api.github.com/repos/${CARDANO_UP_REPO}/releases/latest"
-          else
-            API_URL="https://api.github.com/repos/${CARDANO_UP_REPO}/releases/tags/${CARDANO_UP_VERSION}"
-          fi
-          # Extract the asset URL with jq so the value is clean (the GitHub
-          # API returns `"browser_download_url": "https://...",` — a naive
-          # cut/tr parse leaves a leading space and trailing comma that make
-          # curl reject the URL). Authenticate the request (-f fails on HTTP
-          # errors) so concurrent reconciliation runs are not throttled by the
-          # unauthenticated 60-requests/hour API rate limit.
-          DOWNLOAD_URL=$(curl -sSf \
-            -H "Authorization: Bearer $GH_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "$API_URL" \
-            | jq -r '.assets[]? | select(.name | test("linux-amd64")) | .browser_download_url' | head -1)
-          if [[ -z "$DOWNLOAD_URL" ]]; then
-            echo "ERROR: Could not find linux-amd64 asset for ${CARDANO_UP_REPO} ${CARDANO_UP_VERSION}"
-            exit 1
-          fi
-          curl -fsSL -o cardano-up "$DOWNLOAD_URL"
-          chmod +x cardano-up
-          ./cardano-up --help >/dev/null
+      - name: Install verified cardano-up
+        id: cli
+        uses: $/setup-cardano-up
+        with:
+          repository: ${{ inputs.cardano-up-repo }}
+          version: ${{ inputs.cardano-up-version }}
 
       - name: Check and create PRs for new versions
         env:
@@ -141,6 +116,7 @@ jobs:
           BASE_BRANCH: ${{ inputs.base-branch }}
           GIT_USER_NAME: ${{ inputs.git-user-name }}
           GIT_USER_EMAIL: ${{ inputs.git-user-email }}
+          CARDANO_UP: ${{ steps.cli.outputs.path }}
           VALIDATE_ARGS: ${{ inputs.validate-args }}
         run: |
           set -euo pipefail
@@ -333,10 +309,8 @@ jobs:
 
             # Validate the new package
             echo "  Validating new package..."
-            # VALIDATE_ARGS is intentionally unquoted so multiple flags split
-            # into separate arguments (matches the original `validate -D`).
-            # shellcheck disable=SC2086
-            if ! ./cardano-up validate $VALIDATE_ARGS 2>&1; then
+            read -r -a args <<< "${VALIDATE_ARGS//[$'\r\n']/ }"
+            if ! env -u GH_TOKEN -u GITHUB_TOKEN "$CARDANO_UP" validate "${args[@]}" 2>&1; then
               echo "  WARNING: Validation failed for $PACKAGE $UPSTREAM_VERSION, skipping"
               git checkout -- "${PACKAGES_DIR}/${PACKAGE}/" || true
               # add-version.sh writes a brand-new, untracked file; git checkout
