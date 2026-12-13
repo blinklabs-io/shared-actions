@@ -39,21 +39,22 @@ runs:
           select(.immutable == true and .draft == false)
           | .tag_name as $tag
           | select($version == "latest" or $version == $tag)
-          | [.assets[] | select(.name == ("cardano-up-" + $tag + "-linux-amd64"))]
+          | ($tag | gsub("[^a-zA-Z0-9._-]"; "_")) as $filenameTag
+          | [.assets[] | select(.name == ("cardano-up-" + $filenameTag + "-linux-amd64"))]
           | select(length == 1)
-          | [$tag, .[0].id, .[0].digest] | @tsv
+          | [$tag, .[0].id, .[0].digest, $filenameTag] | @tsv
         ' <<< "$release") || {
           echo "::error::Expected one Linux amd64 CLI on an immutable cardano-up release"
           exit 1
         }
-        IFS=$'\t' read -r tag id digest <<< "$metadata"
+        IFS=$'\t' read -r tag id digest filename_tag <<< "$metadata"
         if [[ ! "$tag" =~ ^[a-zA-Z0-9][a-zA-Z0-9._+-]*$ ||
               ! "$id" =~ ^[1-9][0-9]*$ || ! "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
           echo "::error::Invalid release tag, asset ID or SHA-256 digest"
           exit 1
         fi
         dir=$(mktemp -d "$RUNNER_TEMP/cardano-up.XXXXXXXX")
-        asset="$dir/cardano-up-$tag-linux-amd64"
+        asset="$dir/cardano-up-$filename_tag-linux-amd64"
         gh api -H 'Accept: application/octet-stream' "repos/$CARDANO_UP_REPO/releases/assets/$id" > "$asset"
         actual=$(sha256sum "$asset")
         if [[ "sha256:${actual%% *}" != "$digest" ]]; then

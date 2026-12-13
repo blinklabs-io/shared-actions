@@ -61,7 +61,8 @@ runs:
         format: sarif
         output: ${{ steps.target.outputs.report }}
         ignore-unfixed: true
-        severity: HIGH,CRITICAL
+        # Keep the full SARIF feed. Findings remain advisory at release time.
+        limit-severities-for-sarif: 'false'
         exit-code: '0'
     - name: Upload the architecture report to GitHub Security
       uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3

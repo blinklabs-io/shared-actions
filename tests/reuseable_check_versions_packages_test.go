@@ -29,6 +29,27 @@ func TestPackageWorkflowsUseVerifiedCLI(t *testing.T) {
 	}
 }
 
+func TestPackageValidationPreservesArguments(t *testing.T) {
+	for file, job := range map[string]string{"reuseable-package-validate.yml": "validate", "reuseable-check-versions-packages.yml": "check-versions"} {
+		wf := readReusableWorkflow(t, "../.github/workflows/"+file)
+		var parse string
+		for _, step := range wf.Jobs[job].Steps {
+			for _, line := range strings.Split(step.Run, "\n") {
+				if strings.Contains(line, "read -r -a args") {
+					parse = line
+				}
+			}
+		}
+		for _, input := range []string{"-D --offline *", "-D\n--offline\t*", "-D\r\n--offline  *"} {
+			cmd := exec.CommandContext(t.Context(), "bash", "-eu", "-c", parse+"\n"+`printf '<%s>' "${args[@]}"`)
+			cmd.Env = []string{"VALIDATE_ARGS=" + input}
+			if out, err := cmd.CombinedOutput(); err != nil || string(out) != "<-D><--offline><*>" {
+				t.Errorf("%s arguments %q: got %q (%v)", file, input, out, err)
+			}
+		}
+	}
+}
+
 func TestPackageUpdaterDownloadRejectsErrors(t *testing.T) {
 	action := readCompositeAction(t, "../setup-cardano-up/action.yml")
 	if len(action.Runs.Steps) != 1 {
@@ -39,7 +60,7 @@ func TestPackageUpdaterDownloadRejectsErrors(t *testing.T) {
 		name, version string
 		pass          bool
 	}{
-		{"latest", "latest", true}, {"specific", "v1.2.3", true}, {"missing digest", "latest", false},
+		{"latest", "latest", true}, {"specific", "v1.2.3", true}, {"build metadata", "v1.2.3+build", true}, {"missing digest", "latest", false},
 		{"bad digest", "latest", false}, {"tampered", "latest", false}, {"wrong architecture", "latest", false},
 		{"two assets", "latest", false}, {"unavailable", "latest", false}, {"invalid executable", "latest", false},
 		{"wrong tag", "v1.2.4", false}, {"invalid tag", "../latest", false}, {"mutable", "latest", false}, {"unverified", "latest", false},
@@ -56,7 +77,11 @@ func TestPackageUpdaterDownloadRejectsErrors(t *testing.T) {
 				body = "invalid-binary-content\n"
 			}
 			sum := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(body)))
-			asset := map[string]any{"name": "cardano-up-v1.2.3-linux-amd64", "id": 42, "digest": sum}
+			tag, assetName := "v1.2.3", "cardano-up-v1.2.3-linux-amd64"
+			if tc.name == "build metadata" {
+				tag, assetName = "v1.2.3+build", "cardano-up-v1.2.3_build-linux-amd64"
+			}
+			asset := map[string]any{"name": assetName, "id": 42, "digest": sum}
 			assets := []any{asset}
 			switch tc.name {
 			case "missing digest":
@@ -70,7 +95,7 @@ func TestPackageUpdaterDownloadRejectsErrors(t *testing.T) {
 			case "two assets":
 				assets = append(assets, asset)
 			}
-			meta, err := json.Marshal(map[string]any{"immutable": tc.name != "mutable", "draft": false, "tag_name": "v1.2.3", "assets": assets})
+			meta, err := json.Marshal(map[string]any{"immutable": tc.name != "mutable", "draft": false, "tag_name": tag, "assets": assets})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -83,7 +108,8 @@ case "$*" in
   "api -H Accept: application/octet-stream repos/owner/tool/releases/assets/42")
     test "$SCENARIO" != unavailable
     cat "$RUNNER_TEMP/asset" ;;
-  "release verify-asset v1.2.3 "*" -R owner/tool")
+  "release verify-asset $TAG "*" -R owner/tool")
+    test "${4##*/}" = "$ASSET_NAME"
     test "$SCENARIO" != unverified
     cmp "$4" "$RUNNER_TEMP/asset" ;;
   *) exit 7 ;;
@@ -97,7 +123,7 @@ esac
 			marker := filepath.Join(dir, "executed")
 			cmd := exec.CommandContext(t.Context(), "bash", "-c", action.Runs.Steps[0].Run)
 			cmd.Dir = dir
-			cmd.Env = []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "RUNNER_TEMP=" + dir, "GITHUB_OUTPUT=" + output, "MARKER=" + marker, "SCENARIO=" + tc.name, "CARDANO_UP_REPO=owner/tool", "CARDANO_UP_VERSION=" + tc.version, "GH_TOKEN=fixture", "LOOKUP=" + lookup}
+			cmd.Env = []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "RUNNER_TEMP=" + dir, "GITHUB_OUTPUT=" + output, "MARKER=" + marker, "SCENARIO=" + tc.name, "CARDANO_UP_REPO=owner/tool", "CARDANO_UP_VERSION=" + tc.version, "GH_TOKEN=fixture", "LOOKUP=" + lookup, "TAG=" + tag, "ASSET_NAME=" + assetName}
 			out, err := cmd.CombinedOutput()
 			if (err == nil) != tc.pass {
 				t.Fatalf("success=%v want %t: %s", err == nil, tc.pass, out)

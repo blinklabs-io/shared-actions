@@ -309,7 +309,7 @@ jobs:
 
             # Validate the new package
             echo "  Validating new package..."
-            read -r -a args <<< "$VALIDATE_ARGS"
+            read -r -a args <<< "${VALIDATE_ARGS//[$'\r\n']/ }"
             if ! env -u GH_TOKEN -u GITHUB_TOKEN "$CARDANO_UP" validate "${args[@]}" 2>&1; then
               echo "  WARNING: Validation failed for $PACKAGE $UPSTREAM_VERSION, skipping"
               git checkout -- "${PACKAGES_DIR}/${PACKAGE}/" || true

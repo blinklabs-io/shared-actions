@@ -83,7 +83,8 @@ func TestPublishScanTargets(t *testing.T) {
 		t.Fatal(err)
 	}
 	var action struct {
-		Runs struct {
+		Inputs map[string]struct{ Default string }
+		Runs   struct {
 			Steps []struct {
 				ID, Run, Uses, If string
 				With, Env         map[string]string
@@ -93,13 +94,28 @@ func TestPublishScanTargets(t *testing.T) {
 	if err := yaml.Unmarshal(data, &action); err != nil {
 		t.Fatal(err)
 	}
+	if action.Inputs["variant"].Default != "primary" {
+		t.Fatal("callers omit variant for the primary image")
+	}
 	steps := action.Runs.Steps
-	if len(steps) != 4 || steps[0].ID != "target" || !strings.HasPrefix(steps[1].Uses, "docker/login-action@") || !strings.HasPrefix(steps[2].Uses, "aquasecurity/trivy-action@") || !strings.HasPrefix(steps[3].Uses, "github/codeql-action/upload-sarif@") {
+	if len(steps) != 4 || steps[0].ID != "target" ||
+		!strings.HasPrefix(steps[1].Uses, "docker/login-action@") ||
+		!strings.HasPrefix(steps[2].Uses, "aquasecurity/trivy-action@") ||
+		!strings.HasPrefix(steps[3].Uses, "github/codeql-action/upload-sarif@") {
 		t.Fatal("validate before login, scan, then upload")
 	}
 	scan, upload := steps[2], steps[3]
-	if scan.With["scan-ref"] != "${{ steps.target.outputs.ref }}" || scan.Env["TRIVY_PLATFORM"] != "linux/${{ inputs.arch }}" || scan.With["format"] != "sarif" || scan.With["output"] != "${{ steps.target.outputs.report }}" || scan.With["severity"] != "HIGH,CRITICAL" || scan.With["exit-code"] != "0" || upload.If != "" || upload.With["sarif_file"] != scan.With["output"] || upload.With["category"] != "${{ steps.target.outputs.category }}" {
-		t.Fatal("incorrect scan target, reporting policy or SARIF binding")
+	want := map[string]string{
+		"scan-type": "image", "scan-ref": "${{ steps.target.outputs.ref }}",
+		"format": "sarif", "output": "${{ steps.target.outputs.report }}",
+		"ignore-unfixed": "true", "limit-severities-for-sarif": "false", "exit-code": "0",
+	}
+	if !maps.Equal(scan.With, want) || scan.Env["TRIVY_PLATFORM"] != "linux/${{ inputs.arch }}" {
+		t.Fatalf("invalid scan settings: %v, %v", scan.With, scan.Env)
+	}
+	if upload.If != "" || upload.With["sarif_file"] != scan.With["output"] ||
+		upload.With["category"] != "${{ steps.target.outputs.category }}" {
+		t.Fatal("upload only the current report after a successful scan")
 	}
 	digest := "sha256:" + strings.Repeat("a", 64)
 	for _, tc := range []struct{ image, arch, digest, variant, category string }{

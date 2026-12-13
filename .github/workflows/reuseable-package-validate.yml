@@ -80,5 +80,5 @@ jobs:
           VALIDATE_ARGS: ${{ inputs.validate-args }}
         run: |
           set -euo pipefail
-          read -r -a args <<< "$VALIDATE_ARGS"
+          read -r -a args <<< "${VALIDATE_ARGS//[$'\r\n']/ }"
           "$CARDANO_UP" validate "${args[@]}"
