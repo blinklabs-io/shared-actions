@@ -56,6 +56,13 @@ func TestPolicyRejections(t *testing.T) {
 }
 
 func TestNewDownloadRequiresReview(t *testing.T) {
+	const installer = ".github/scripts/check-supply-chain.sh"
+	current := transfers[installer][0]
+	for _, edit := range []string{current + " | env bash", current + " | /usr/bin/env sh", current + " https://example.org/other -o tool", strings.Replace(current, "$tools/$1", "./tool", 1)} {
+		if err := checkDownloads(installer, edit); err == nil {
+			t.Error("modified transfer accepted")
+		}
+	}
 	if err := checkDownloads(".github/workflows/reuseable-release-dispatch.yml", `curl -sSf -X POST https://example.org/dispatches -d "$payload"`); err == nil {
 		t.Error("replacement of an approved request went undetected")
 	}

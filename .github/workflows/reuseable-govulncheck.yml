@@ -114,12 +114,20 @@ jobs:
             echo '::error::Expected exactly one gosec report artifact ID.'
             exit 1
           fi
+      # GitHub computes missing SARIF fingerprints from the scanned sources.
+      - name: Read scanned sources for fingerprinting
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          submodules: ${{ inputs.submodules }}
+          persist-credentials: false
       - name: Read this run's report
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.gosec.outputs.report }}
+          path: ${{ runner.temp }}/gosec-report
           merge-multiple: true
       - name: Upload SARIF results
         uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3 https://github.com/github/codeql-action/releases/tag/v4.39.3
         with:
-          sarif_file: results.sarif
+          sarif_file: ${{ runner.temp }}/gosec-report/results.sarif

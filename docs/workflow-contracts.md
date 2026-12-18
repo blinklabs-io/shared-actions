@@ -255,5 +255,6 @@ Flutter analysis and tests can run on pull requests. Requesting Google services
 configuration requires a push or manual run and fails before checkout otherwise.
 The optional gosec scan produces a one-day SARIF artifact with a read-only
 token. Only push, scheduled and manual runs start the separate code scanning
-upload job. That job consumes the scan's artifact ID without checking out
-application code.
+upload job. That job downloads the report by artifact ID outside the checkout.
+It reads the scanned commit for fingerprinting with credential persistence
+disabled and runs no application code.

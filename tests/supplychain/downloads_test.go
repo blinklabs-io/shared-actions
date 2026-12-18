@@ -15,37 +15,74 @@ import (
 // before extraction or execution. New direct fetches require review.
 var transfer = regexp.MustCompile(`(?i)\b((curl|wget|iwr|invoke-webrequest|invoke-restmethod|downloadfile|urlretrieve)\b|urlopen\s*\(|requests\.(get|post)\s*\(|gh\s+release\s+download|gh\s+api[^\n]*application/octet-stream)`)
 
-var pipeToShell = regexp.MustCompile(`(?i)\|\s*(?:sudo\s+)?(?:[a-z/]+/)?(?:bash|sh|zsh|powershell|pwsh|iex|python[0-9.]*)\b`)
+var pipeToShell = regexp.MustCompile(`(?i)\|\s*(?:(?:[a-z/]+/)?(?:sudo|env)\s+)*(?:[a-z/]+/)?(?:bash|sh|zsh|powershell|pwsh|iex|python[0-9.]*)\b`)
 
 var continuation = regexp.MustCompile(`\\\n[ \t]*`)
 
-// Bind each transfer to its purpose. A new installer must not pass simply
-// because it replaced an unrelated API call in the same file.
+// Compare complete transfer commands, including output destinations. This
+// also catches an appended URL or pipeline on an otherwise reviewed line.
+var pythonCurl = regexp.MustCompile(`(?s)run\(\s*"curl",.*?\n[ \t]+\)`)
+
 var transfers = map[string][]string{
-	".github/scripts/check-supply-chain.sh":                   {`"https://github.com/$2"`},
-	".github/workflows/reuseable-ci-docker-multiarch.yml":     {"https://github.com/aquasecurity/trivy/releases/download/"},
-	"setup-cardano-up/action.yml":                             {`"repos/$CARDANO_UP_REPO/releases/assets/$id"`},
-	"sign-windows/sign.ps1":                                   {"https://github.com/ebourg/jsign/releases/download/"},
-	"sign-windows/token.ps1":                                  {"Invoke-RestMethod -Method Post -Uri $endpoint"},
-	".github/workflows/reuseable-check-versions.yml":          {"urllib.request.urlopen(url)"},
-	".github/workflows/reuseable-check-versions-packages.yml": {`curl -s "$NEXT_URL" || echo ""`},
-	".github/workflows/reuseable-go-library-release.yml":      {"https://uploads.github.com/"},
-	".github/workflows/reuseable-helm-publish.yml":            {"urlopen(token_request)", "urlopen(manifest_request)"},
-	".github/workflows/reuseable-publish.yml":                 {"https://uploads.github.com/", `curl -fsSL "$tarball_url" | sha256sum`},
-	".github/workflows/reuseable-publish-desktop.yml":         {"Invoke-RestMethod -Uri $uploadUrl -Method Post", "https://uploads.github.com/", "https://uploads.github.com/"},
-	".github/workflows/reuseable-release-dispatch.yml":        {` https://api.github.com/repos/blinklabs-io/actions/dispatches -d "$payload"`},
-	".github/workflows/test-common-go-ci.yml":                 {"http://127.0.0.1:18080/"},
-	"linux-packages/publish.py":                               {`"curl",`},
+	".github/scripts/check-supply-chain.sh": {
+		`curl --fail --silent --show-error --location --retry 3 --proto '=https' --proto-redir '=https' --output "$tools/$1" "https://github.com/$2"`,
+	},
+	".github/workflows/reuseable-ci-docker-multiarch.yml": {
+		`curl --fail --silent --show-error --location --retry 3 "https://github.com/aquasecurity/trivy/releases/download/v0.72.0/$ARCHIVE" -o "$ARCHIVE"`,
+	},
+	"setup-cardano-up/action.yml": {
+		`gh api -H 'Accept: application/octet-stream' "repos/$CARDANO_UP_REPO/releases/assets/$id" > "$asset"`,
+	},
+	"sign-windows/sign.ps1": {
+		`Invoke-WebRequest -Uri 'https://github.com/ebourg/jsign/releases/download/6.0/jsign-6.0.jar' -OutFile $jar`,
+	},
+	"sign-windows/token.ps1": {
+		`$response = Invoke-RestMethod -Method Post -Uri $endpoint -Body @{`,
+	},
+	".github/workflows/reuseable-check-versions.yml": {
+		`with urllib.request.urlopen(url) as resp:`,
+	},
+	".github/workflows/reuseable-check-versions-packages.yml": {
+		`PAGE=$(curl -s "$NEXT_URL" || echo "")`,
+	},
+	".github/workflows/reuseable-go-library-release.yml": {
+		`curl --fail --silent --show-error -X POST -H "Authorization: Bearer ${GH_TOKEN}" -H "Content-Type: application/octet-stream" --data-binary @"$f" "https://uploads.github.com/repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?name=${name}"`,
+	},
+	".github/workflows/reuseable-helm-publish.yml": {
+		`with urlopen(token_request) as response:`,
+		`with urlopen(manifest_request) as response:`,
+	},
+	".github/workflows/reuseable-publish.yml": {
+		`curl --fail --silent --show-error -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/octet-stream" --data-binary "@$file" --url-query "name=$name" "https://uploads.github.com/repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets" >/dev/null`,
+		`sha256="$(curl -fsSL "$tarball_url" | sha256sum | cut -d' ' -f1)"`,
+	},
+	".github/workflows/reuseable-publish-desktop.yml": {
+		`Invoke-RestMethod -Uri $uploadUrl -Method Post -Headers $headers -InFile $msiPath`,
+		`curl --fail --show-error --silent -H "Authorization: token ${GH_TOKEN}" -H "Content-Type: application/octet-stream" --data-binary @"${_path}" "https://uploads.github.com/repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?name=${_filename}"`,
+		`curl --fail --show-error --silent -H "Authorization: token ${GH_TOKEN}" -H "Content-Type: application/octet-stream" --data-binary @"${_filename}" "https://uploads.github.com/repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets?name=${_filename}"`,
+	},
+	".github/workflows/reuseable-release-dispatch.yml": {
+		`curl -sSf -X POST -H "Authorization: Bearer $DISPATCH_TOKEN" -H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28" https://api.github.com/repos/blinklabs-io/actions/dispatches -d "$payload"`,
+	},
+	".github/workflows/test-common-go-ci.yml": {
+		`curl --fail --retry 5 --retry-connrefused http://127.0.0.1:18080/ > "$RUNNER_TEMP/go-ci-preparation.html"`,
+	},
+	"linux-packages/publish.py": {
+		`run( "curl", "--proto", "=https", "--fail", "--silent", "--show-error", "--max-time", "30", "--retry", "2", "--retry-all-errors", "--output", str(received), public_url + "/" + key, )`,
+	},
 }
 
 func checkDownloads(file, body string) error {
 	approved := transfers[file]
+	if file == "linux-packages/publish.py" {
+		body = pythonCurl.ReplaceAllStringFunc(body, func(s string) string { return strings.Join(strings.Fields(s), " ") })
+	}
 	for _, line := range strings.Split(continuation.ReplaceAllString(body, ""), "\n") {
 		matches := transfer.FindAllStringIndex(line, -1)
 		if len(matches) == 0 {
 			continue
 		}
-		if len(matches) != 1 || len(approved) == 0 || !strings.Contains(line, approved[0]) || pipeToShell.MatchString(line) {
+		if len(matches) != 1 || len(approved) == 0 || strings.TrimSpace(line) != approved[0] || pipeToShell.MatchString(line) {
 			return fmt.Errorf("unapproved transfer in %s", file)
 		}
 		approved = approved[1:]
