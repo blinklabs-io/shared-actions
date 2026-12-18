@@ -243,3 +243,17 @@ Python helpers are checked with Ruff formatting and linting, mypy, and the
 Python behavior tests invoked by the Go test suite. Tool versions are pinned in
 `requirements-python-checks.txt`; `pyproject.toml` defines their scope and
 settings.
+
+## Credentialed jobs
+
+Release publishers accept push, release and manual events. Tag and branch
+requirements still apply. Version updaters accept scheduled, push and manual
+events. Helm deployment requires a push or manual run on the default branch.
+Use protected branches, tags and environments for trusted sources.
+
+Flutter analysis and tests can run on pull requests. Requesting Google services
+configuration requires a push or manual run and fails before checkout otherwise.
+The optional gosec scan produces a one-day SARIF artifact with a read-only
+token. Only push, scheduled and manual runs start the separate code scanning
+upload job. That job consumes the scan's artifact ID without checking out
+application code.
