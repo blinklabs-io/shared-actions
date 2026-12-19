@@ -39,6 +39,17 @@ For a local OCI export, set `publish: false` and provide an `oci-archive`
 path. The pilot workflow verifies the digest and Linux architecture of those
 archives on both runners.
 
+## Repository checks
+
+The [repository check workflow](../.github/workflows/reuseable-repo-check.yml)
+runs one check that is specific to a caller and has no shared workflow. The
+required `command` input is a shell command run from the repository root with
+Bash error and pipeline failure handling; a non-zero exit fails the check. The
+command reaches the shell only through an environment variable, and an empty or
+blank command fails the job instead of passing without running anything. The
+optional `timeout-minutes` input, default 10, bounds the job. The job needs only
+`contents: read`, checks out without persisting credentials, and uses no secrets.
+
 ## Flutter APK builds
 
 The [Flutter workflow](../.github/workflows/reuseable-flutter.yml) accepts an
