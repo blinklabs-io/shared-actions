@@ -81,12 +81,11 @@ on:
           the job's GITHUB_TOKEN when not supplied.
         required: false
 
-permissions:
-  contents: write
-  pull-requests: write
+permissions: {}
 
 jobs:
   check-versions:
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push')
     name: Check for new upstream versions
     runs-on: ${{ inputs.runs-on }}
     permissions:

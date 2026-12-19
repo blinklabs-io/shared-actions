@@ -62,12 +62,15 @@ on:
         description: Docker Hub access token.
         required: true
 
+permissions: {}
+
 concurrency:
   group: publish-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   build-amd64:
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'release')
     runs-on: ubuntu-26.04
     outputs:
       digest: ${{ steps.push.outputs.digest }}
@@ -139,6 +142,7 @@ jobs:
           push-to-registry: true
 
   build-arm64:
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'release')
     runs-on: ubuntu-24.04-arm
     outputs:
       digest: ${{ steps.push.outputs.digest }}
