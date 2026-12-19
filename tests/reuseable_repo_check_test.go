@@ -15,6 +15,7 @@ type repoCheckWorkflow struct {
 			Inputs map[string]struct {
 				Required bool   `yaml:"required"`
 				Type     string `yaml:"type"`
+				Default  any    `yaml:"default"`
 			} `yaml:"inputs"`
 		} `yaml:"workflow_call"`
 	} `yaml:"on"`
@@ -22,6 +23,8 @@ type repoCheckWorkflow struct {
 	Jobs        map[string]struct {
 		Steps []struct {
 			Name string            `yaml:"name"`
+			Uses string            `yaml:"uses"`
+			With map[string]any    `yaml:"with"`
 			Env  map[string]string `yaml:"env"`
 			Run  string            `yaml:"run"`
 		} `yaml:"steps"`
@@ -52,6 +55,22 @@ func TestRepoCheckDeclaresItsContract(t *testing.T) {
 	if !ok || timeout.Required || timeout.Type != "number" {
 		t.Fatalf("timeout-minutes input = %+v, want an optional number", timeout)
 	}
+	if timeout.Default != 10 {
+		t.Fatalf("timeout-minutes default = %v, want 10", timeout.Default)
+	}
+	checkedOut := false
+	for _, step := range workflow.Jobs["repo-check"].Steps {
+		if !strings.HasPrefix(step.Uses, "actions/checkout@") {
+			continue
+		}
+		checkedOut = true
+		if step.With["persist-credentials"] != false {
+			t.Fatalf("checkout persist-credentials = %v, want false", step.With["persist-credentials"])
+		}
+	}
+	if !checkedOut {
+		t.Fatal("checkout step not found")
+	}
 	if len(workflow.Permissions) != 1 || workflow.Permissions["contents"] != "read" {
 		t.Fatalf("permissions = %v, want contents read only", workflow.Permissions)
 	}
@@ -66,8 +85,8 @@ func TestRepoCheckPassesCommandOnlyThroughTheEnvironment(t *testing.T) {
 		if step.Env["CHECK_COMMAND"] != "${{ inputs.command }}" {
 			t.Fatalf("CHECK_COMMAND = %q, want the command input", step.Env["CHECK_COMMAND"])
 		}
-		if want := "inputs."; strings.Contains(step.Run, want) {
-			t.Fatalf("run script interpolates an input expression: %s", step.Run)
+		if strings.Contains(step.Run, "${{") {
+			t.Fatalf("run script contains an expression: %s", step.Run)
 		}
 		return
 	}
