@@ -207,3 +207,25 @@ func TestFlutterGoogleServices(t *testing.T) {
 	}
 	t.Fatal("expected GOOGLE_SERVICES_JSON to come from its declared secret")
 }
+
+func TestCredentialExpressionBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		block bool
+	}{
+		{"${{ runner.os }}-github.*", false},
+		{"github.token-${{ runner.os }}", false},
+		{"${{ runner.os }}-github.*-${{ runner.arch }}", false},
+		{"${{ runner.os }}-${{ toJSON(github.*) }}", true},
+		{"${{ format('it''s }} {0}', github.token) }}", true},
+		{"${{ runner.os }}-${{ secrets.token }}", true},
+	} {
+		step := object{"env": object{"LABEL": tc.value}}
+		if err := checkStep("validate/validate", step, false); (err != nil) != tc.block {
+			t.Errorf("step value %q: %v, want blocked=%t", tc.value, err, tc.block)
+		}
+		if err := checkExpressions(tc.value); (err != nil) != tc.block {
+			t.Errorf("workflow value %q: %v, want blocked=%t", tc.value, err, tc.block)
+		}
+	}
+}

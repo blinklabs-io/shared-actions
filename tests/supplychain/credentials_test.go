@@ -59,6 +59,33 @@ var tokenJobs = map[string]string{
 
 var sensitive = regexp.MustCompile(`(?i)\bsecrets\b|\bgithub\s*(?:\.\s*(?:token\b|\*)|\[)|\btoJSON\s*\(\s*github\s*\)`)
 
+// Literal text around a template does not access a context. Inside a GitHub
+// expression, two closing braces in a single-quoted string are ordinary text.
+func containsCredential(value string) bool {
+	for {
+		_, expr, ok := strings.Cut(value, "${{")
+		if !ok {
+			return false
+		}
+		quoted := false
+		i := 0
+		for ; i < len(expr); i++ {
+			if expr[i] == '\'' {
+				quoted = !quoted // Escaped quotes occur in pairs.
+			} else if !quoted && strings.HasPrefix(expr[i:], "}}") {
+				break
+			}
+		}
+		if sensitive.MatchString(expr[:i]) {
+			return true
+		}
+		if i == len(expr) {
+			return false
+		}
+		value = expr[i+2:]
+	}
+}
+
 func checkBinding(job, target, value string) bool {
 	if job == "check-versions-packages/check-versions" && target == "$/setup-cardano-up:token" {
 		return value == "${{ secrets.token || github.token }}"
@@ -102,7 +129,7 @@ func checkStep(key string, step object, reusable bool) error {
 		m, _ := step[field].(object)
 		for k, v := range m {
 			value, ok := v.(string)
-			if !ok || !strings.Contains(value, "${{") || !sensitive.MatchString(value) {
+			if !ok || !containsCredential(value) {
 				continue
 			}
 			if (field == "env") != (source == "env") || !checkBinding(key, source+":"+k, value) {
@@ -134,7 +161,7 @@ func checkExpressions(value any) error {
 			}
 		}
 	case string:
-		if strings.Contains(v, "${{") && sensitive.MatchString(v) {
+		if containsCredential(v) {
 			return fmt.Errorf("credential outside a step binding")
 		}
 	}
