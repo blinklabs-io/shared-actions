@@ -44,9 +44,11 @@ after successful builds.
 The [shared release scan](../docker-publish-scan/action.yml) checks each GHCR
 build digest on its native Linux architecture before promoting manifest tags.
 Architecture images have already been pushed at this point. Trivy reports
-fixable findings of all severities to GitHub Security. Findings do not block a
-release, but a scan or SARIF upload error blocks promotion. Extra Go image
-variants have separate reports. Binary-only releases skip image scanning.
+fixable findings of all severities to GitHub Security. Findings are advisory.
+Promotion requires a successful scan and a confirmed `complete` status for
+each SARIF upload. A failed query, unsuccessful processing or timeout blocks
+promotion. Extra Go image variants have separate reports. Binary-only releases
+skip image scanning.
 Callers must grant `security-events: write` for SARIF upload, including when a
 scan is disabled, because GitHub validates the reusable workflow's permissions
 before evaluating job conditions.
@@ -63,8 +65,13 @@ The runner needs Bash, jq, sha256sum and a GitHub CLI supporting
 `cardano-up-<tag>-linux-amd64` asset. In filenames the publisher replaces
 `+` with `_`. The installer verifies the SHA-256 digest and GitHub release
 attestation against the original tag before running the CLI. A mutable release or
-missing verification data stops the job. The updater's optional PR credential
-is never a download credential.
+missing verification data stops the job.
+
+Package validation uses the job token. The version updater uses its optional
+`token` secret for release lookup, download and attestation verification,
+falling back to the job token. For a private `cardano-up-repo`, grant the
+updater token read access to the release. The installer clears both GitHub
+token variables before running the downloaded CLI.
 
 ## Repository checks
 

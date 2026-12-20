@@ -4,6 +4,9 @@ inputs:
   repository:
     required: true
     description: Repository publishing cardano-up releases (owner/name)
+  token:
+    description: GitHub token with read access to the CLI release and its attestation
+    required: true
   version:
     required: true
     description: Release tag or latest
@@ -20,7 +23,7 @@ runs:
       env:
         CARDANO_UP_REPO: ${{ inputs.repository }}
         CARDANO_UP_VERSION: ${{ inputs.version }}
-        GH_TOKEN: ${{ github.token }}
+        GH_TOKEN: ${{ inputs.token }}
       run: |
         set -euo pipefail
         export LC_ALL=C

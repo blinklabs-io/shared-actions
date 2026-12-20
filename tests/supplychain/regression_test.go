@@ -33,6 +33,7 @@ func TestPolicyRejections(t *testing.T) {
 		{"wrong binding", "reuseable-check-versions", "token: ${{ secrets.token", "name: ${{ secrets.token", "unapproved credential"},
 		{"wrong token job", "validate", "run: go vet ./...", "env:\n          GH_TOKEN: ${{ github.token }}\n        run: go vet ./...", "unapproved credential"},
 		{"wrong token alias job", "validate", "run: go vet ./...", "env:\n          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n        run: go vet ./...", "unapproved credential"},
+		{"updater token in validation", "reuseable-package-validate", "token: ${{ github.token }}", "token: ${{ secrets.token || github.token }}", "unapproved credential"},
 		{"disabled Flutter guard", "reuseable-flutter", "if: inputs.create-google-services", "if: false && inputs.create-google-services", "Google services guard"},
 		{"unguarded secret", "reuseable-flutter", "inputs.create-google-services && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')", "inputs.create-google-services", "Google services require"},
 		{"environment change", "reuseable-helm-deploy", "environment: ${{ inputs.environment }}", "environment: other", "protected environment"},

@@ -51,14 +51,18 @@ var tokenJobs = map[string]string{
 		"publish-docker-multiarch/github-release",
 	"docker/login-action:password": dockerJobs + " docker-publish-scan/action.yml",
 	"env:GH_TOKEN": "go-library-release/publish-examples publish/build-binaries publish/checksum-assets " +
-		"publish-desktop/build-binaries release-dispatch/dispatch setup-cardano-up/action.yml",
-	"env:FETCH_TOKEN":    "helm-publish/publish",
-	"env:REGISTRY_TOKEN": "helm-publish/publish",
+		"publish-desktop/build-binaries release-dispatch/dispatch docker-publish-scan/action.yml",
+	"$/setup-cardano-up:token": "package-validate/validate",
+	"env:FETCH_TOKEN":          "helm-publish/publish",
+	"env:REGISTRY_TOKEN":       "helm-publish/publish",
 }
 
 var sensitive = regexp.MustCompile(`(?i)\bsecrets\b|\bgithub\s*(?:\.\s*token\b|\[)|\btoJSON\s*\(\s*github\s*\)`)
 
 func checkBinding(job, target, value string) bool {
+	if job == "check-versions-packages/check-versions" && target == "$/setup-cardano-up:token" {
+		return value == "${{ secrets.token || github.token }}"
+	}
 	switch value {
 	case "${{ github.token }}", "${{ secrets.GITHUB_TOKEN }}":
 		return slices.Contains(strings.Fields(tokenJobs[target]), job)

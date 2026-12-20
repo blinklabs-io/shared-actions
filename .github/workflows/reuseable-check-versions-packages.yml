@@ -76,8 +76,9 @@ on:
     secrets:
       token:
         description: >-
-          Token used to read upstream versions, push branches, and open pull
-          requests. Needs contents:write and pull-requests:write. Falls back to
+          Token used to read upstream versions and the cardano-up release,
+          verify the asset, push branches and open pull requests.
+          Needs contents:write and pull-requests:write. Falls back to
           the job's GITHUB_TOKEN when not supplied.
         required: false
 
@@ -103,6 +104,7 @@ jobs:
         id: cli
         uses: $/setup-cardano-up
         with:
+          token: ${{ secrets.token || github.token }}
           repository: ${{ inputs.cardano-up-repo }}
           version: ${{ inputs.cardano-up-version }}
 

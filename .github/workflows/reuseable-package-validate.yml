@@ -59,6 +59,7 @@ jobs:
         id: cli
         uses: $/setup-cardano-up
         with:
+          token: ${{ github.token }}
           repository: ${{ inputs.cardano-up-repo }}
           version: ${{ inputs.cardano-up-version }}
 

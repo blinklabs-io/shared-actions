@@ -65,7 +65,37 @@ runs:
         limit-severities-for-sarif: 'false'
         exit-code: '0'
     - name: Upload the architecture report to GitHub Security
+      id: upload
       uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
       with:
         sarif_file: ${{ steps.target.outputs.report }}
         category: ${{ steps.target.outputs.category }}
+        wait-for-processing: false
+    - name: Confirm GitHub processed the architecture report
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        SARIF_ID: ${{ steps.upload.outputs.sarif-id }}
+      run: |
+        set -euo pipefail
+        if [[ ! "$SARIF_ID" =~ ^[a-zA-Z0-9_-]+$ ]]; then
+          echo "::error::Missing or invalid SARIF upload ID"
+          exit 1
+        fi
+        # Only confirmed processing permits manifest promotion.
+        for attempt in {1..20}; do
+          if ! status=$(timeout 10s gh api "repos/$GITHUB_REPOSITORY/code-scanning/sarifs/$SARIF_ID" --jq .processing_status); then
+            echo "::error::Could not check SARIF processing status"
+            exit 1
+          fi
+          case "$status" in
+            complete) exit 0 ;;
+            pending) if (( attempt < 20 )); then sleep 5; fi ;;
+            *)
+              echo "::error::GitHub did not confirm successful SARIF processing"
+              exit 1
+              ;;
+          esac
+        done
+        echo "::error::Timed out waiting for GitHub to process the SARIF report"
+        exit 1

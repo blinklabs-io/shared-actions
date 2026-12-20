@@ -121,11 +121,16 @@ func TestPublishScanTargets(t *testing.T) {
 		t.Fatal("callers omit variant for the primary image")
 	}
 	steps := action.Runs.Steps
-	if len(steps) != 4 || steps[0].ID != "target" ||
+	if len(steps) != 5 || steps[0].ID != "target" ||
 		!strings.HasPrefix(steps[1].Uses, "docker/login-action@") ||
 		!strings.HasPrefix(steps[2].Uses, "aquasecurity/trivy-action@") ||
 		!strings.HasPrefix(steps[3].Uses, "github/codeql-action/upload-sarif@") {
-		t.Fatal("validate before login, scan, then upload")
+		t.Fatal("expected validation, login, scan, upload and processing confirmation")
+	}
+	if !maps.Equal(steps[1].With, map[string]string{
+		"registry": "ghcr.io", "username": "${{ github.actor }}", "password": "${{ github.token }}",
+	}) {
+		t.Fatal("scan login must authenticate to GHCR with the workflow actor and token")
 	}
 	scan, upload := steps[2], steps[3]
 	want := map[string]string{
@@ -136,9 +141,15 @@ func TestPublishScanTargets(t *testing.T) {
 	if !maps.Equal(scan.With, want) || scan.Env["TRIVY_PLATFORM"] != "linux/${{ inputs.arch }}" {
 		t.Fatalf("invalid scan settings: %v, %v", scan.With, scan.Env)
 	}
-	if upload.If != "" || upload.With["sarif_file"] != scan.With["output"] ||
+	if upload.If != "" || upload.ID != "upload" || upload.With["wait-for-processing"] != "false" ||
+		upload.With["sarif_file"] != scan.With["output"] ||
 		upload.With["category"] != "${{ steps.target.outputs.category }}" {
 		t.Fatal("upload only the current report after a successful scan")
+	}
+	confirm := steps[4]
+	if confirm.If != "" || confirm.Env["SARIF_ID"] != "${{ steps.upload.outputs.sarif-id }}" ||
+		confirm.Env["GH_TOKEN"] != "${{ github.token }}" {
+		t.Fatal("confirm processing for this upload using the workflow token")
 	}
 	digest := "sha256:" + strings.Repeat("a", 64)
 	for _, tc := range []struct{ image, arch, digest, variant, category string }{
@@ -177,5 +188,60 @@ func TestPublishScanTargets(t *testing.T) {
 		if readErr != nil || string(got) != want {
 			t.Fatalf("outputs %q want %q: %v", got, want, readErr)
 		}
+	}
+}
+
+func TestPublishRequiresConfirmedSARIF(t *testing.T) {
+	action := readCompositeAction(t, "../docker-publish-scan/action.yml")
+	if len(action.Runs.Steps) != 5 {
+		t.Fatal("missing SARIF processing check")
+	}
+	run := action.Runs.Steps[4].Run
+	const id = "47177e22-5596-11eb-80a1-c1e54ef945c6"
+	for _, tc := range []struct {
+		name, upload, status string
+		pass                 bool
+		calls                int
+	}{
+		{"complete", id, "complete", true, 1},
+		{"eventual", id, "eventual", true, 2},
+		{"failed", id, "failed", false, 1},
+		{"deadline", id, "pending", false, 20},
+		{"API error", id, "error", false, 1},
+		{"unknown", id, "unknown", false, 1},
+		{"no status", id, "", false, 1},
+		{"missing ID", "", "complete", false, 0},
+		{"invalid ID", "../other", "complete", false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for name, script := range map[string]string{
+				"sleep": "exit 0",
+				"gh": `set -eu
+printf x >> calls
+test "$*" = "api repos/owner/app/code-scanning/sarifs/$EXPECTED_ID --jq .processing_status"
+test "$GH_TOKEN" = fixture
+case "$STATUS" in
+  error) echo complete; exit 1 ;;
+  eventual) if [ -e seen ]; then echo complete; else touch seen; echo pending; fi ;;
+  *) echo "$STATUS" ;;
+esac`,
+			} {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script+"\n"), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cmd := exec.CommandContext(t.Context(), "bash", "-c", run)
+			cmd.Dir = dir
+			cmd.Env = []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "GH_TOKEN=fixture", "GITHUB_REPOSITORY=owner/app", "EXPECTED_ID=" + id, "SARIF_ID=" + tc.upload, "STATUS=" + tc.status}
+			out, err := cmd.CombinedOutput()
+			calls, readErr := os.ReadFile(filepath.Join(dir, "calls"))
+			if (readErr != nil && !os.IsNotExist(readErr)) || len(calls) != tc.calls {
+				t.Fatalf("expected %d status queries, got %d: %v %s", tc.calls, len(calls), readErr, out)
+			}
+			if (err == nil) != tc.pass || (!tc.pass && !strings.Contains(string(out), "::error::")) {
+				t.Fatalf("expected success=%v, got %v: %s", tc.pass, err, out)
+			}
+		})
 	}
 }

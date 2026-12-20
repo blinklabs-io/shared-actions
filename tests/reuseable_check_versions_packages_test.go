@@ -17,6 +17,13 @@ func TestPackageWorkflowsUseVerifiedCLI(t *testing.T) {
 		installed, validated := false, false
 		for _, step := range wf.Jobs[job].Steps {
 			if step.Uses == "$/setup-cardano-up" && step.ID == "cli" && step.With["repository"] == "${{ inputs.cardano-up-repo }}" && step.With["version"] == "${{ inputs.cardano-up-version }}" {
+				wantToken := "${{ github.token }}"
+				if job == "check-versions" {
+					wantToken = "${{ secrets.token || github.token }}"
+				}
+				if step.With["token"] != wantToken {
+					t.Errorf("%s must use its authorized download token", file)
+				}
 				installed = true
 			}
 			if strings.Contains(step.Run, " validate ") {
@@ -52,10 +59,10 @@ func TestPackageValidationPreservesArguments(t *testing.T) {
 
 func TestPackageUpdaterDownloadRejectsErrors(t *testing.T) {
 	action := readCompositeAction(t, "../setup-cardano-up/action.yml")
-	if len(action.Runs.Steps) != 1 {
-		t.Fatal("expected one installer")
+	if len(action.Runs.Steps) != 1 || action.Runs.Steps[0].Env["GH_TOKEN"] != "${{ inputs.token }}" {
+		t.Fatal("expected only the installer to receive the selected token")
 	}
-	const valid = "#!/bin/sh\n[ \"$1\" = --help ] && [ -z \"${GH_TOKEN-}\" ] && touch \"$MARKER\"\n"
+	const valid = "#!/bin/sh\n[ \"$1\" = --help ] && [ -z \"${GH_TOKEN-}${GITHUB_TOKEN-}\" ] && touch \"$MARKER\"\n"
 	for _, tc := range []struct {
 		name, version string
 		pass          bool
@@ -103,6 +110,7 @@ func TestPackageUpdaterDownloadRejectsErrors(t *testing.T) {
 			write("asset", body, 0o600)
 			write("gh", `#!/bin/sh
 set -eu
+test "$GH_TOKEN" = fixture
 case "$*" in
   "api repos/owner/tool/releases/$LOOKUP") cat "$RUNNER_TEMP/release.json" ;;
   "api -H Accept: application/octet-stream repos/owner/tool/releases/assets/42")
@@ -123,7 +131,7 @@ esac
 			marker := filepath.Join(dir, "executed")
 			cmd := exec.CommandContext(t.Context(), "bash", "-c", action.Runs.Steps[0].Run)
 			cmd.Dir = dir
-			cmd.Env = []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "RUNNER_TEMP=" + dir, "GITHUB_OUTPUT=" + output, "MARKER=" + marker, "SCENARIO=" + tc.name, "CARDANO_UP_REPO=owner/tool", "CARDANO_UP_VERSION=" + tc.version, "GH_TOKEN=fixture", "LOOKUP=" + lookup, "TAG=" + tag, "ASSET_NAME=" + assetName}
+			cmd.Env = []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "RUNNER_TEMP=" + dir, "GITHUB_OUTPUT=" + output, "MARKER=" + marker, "SCENARIO=" + tc.name, "CARDANO_UP_REPO=owner/tool", "CARDANO_UP_VERSION=" + tc.version, "GH_TOKEN=fixture", "GITHUB_TOKEN=fallback", "LOOKUP=" + lookup, "TAG=" + tag, "ASSET_NAME=" + assetName}
 			out, err := cmd.CombinedOutput()
 			if (err == nil) != tc.pass {
 				t.Fatalf("success=%v want %t: %s", err == nil, tc.pass, out)
@@ -218,10 +226,11 @@ case "$1 $2" in
 esac
 `, 0o755)
 			write("add-version.sh", "#!/bin/sh\necho \"$1\" >> generated\nprintf 'version: %s\\n' \"$2\" > \"packages/$1/$1-$2.yaml\"\n", 0o755)
-			write("cardano-up", "#!/bin/sh\nexit 0\n", 0o755)
+			write("cardano-up", "#!/bin/sh\n[ \"$1\" = validate ] && [ -z \"${GH_TOKEN+x}${GITHUB_TOKEN+x}\" ]\n", 0o755)
 			cmd := exec.Command("bash", "-e", "-o", "pipefail", "-c", script)
 			cmd.Dir = root
 			cmd.Env = append(env, "PATH="+filepath.Join(root, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"),
+				"GH_TOKEN=fixture", "GITHUB_TOKEN=fallback",
 				"CARDANO_UP="+filepath.Join(root, "cardano-up"), "UPSTREAM_CONFIG=upstream.json", "PACKAGES_DIR=packages", "ADD_VERSION_SCRIPT=./add-version.sh",
 				"BASE_BRANCH=main", "GIT_USER_NAME=Updater", "GIT_USER_EMAIL=updater@example.com", "VALIDATE_ARGS=-D",
 				"FAKE_PR_CREATED_FILE="+filepath.Join(root, "pr-created"))

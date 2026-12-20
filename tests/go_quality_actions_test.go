@@ -10,7 +10,12 @@ import (
 )
 
 type compositeAction struct {
-	Runs struct{ Steps []struct{ Name, Run string } }
+	Runs struct {
+		Steps []struct {
+			Name, Run string
+			Env       map[string]string
+		}
+	}
 }
 
 func readCompositeAction(t *testing.T, path string) compositeAction {
