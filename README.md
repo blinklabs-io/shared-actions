@@ -36,3 +36,28 @@ matrix. The caller chooses events, supported platforms and required extras.
 Read [AGENTS.md](AGENTS.md) for compatibility, security, review, and validation
 rules. For workflow changes, run `go test -race ./...`, `go vet ./...`, and
 `actionlint`; Windows compiler fixtures also run in CI.
+
+### Supply chain security
+
+The [security check](.github/workflows/supply-chain.yml) runs here on pull
+requests, pushes to main, and weekly. It uses a read-only token and no caller
+secrets. GitHub Dependency Review checks newly introduced dependencies on PRs.
+Run the other checks from the repository root on Linux x86-64 or macOS arm64.
+
+```sh
+go test -count=1 ./tests/supplychain
+bash .github/scripts/check-supply-chain.sh
+```
+
+The [policy tests](tests/supplychain) check external action sources and full
+commit pins, job write scopes, credential destinations, event gates and
+direct downloads. Review policy changes alongside the affected workflow.
+The download checks cover known transfer commands and installation paths.
+Review new scripts and upstream action code for indirect downloads as well.
+
+The script verifies both scanner downloads before use. Zizmor audits local
+workflows and composite actions offline at medium severity or higher. The
+check uses no GitHub token for zizmor. Reviewers must verify that each SHA
+belongs to the upstream repository and matches any version comment. OSV
+queries its service for dependencies in supported manifests, including
+fixture modules. A scanner failure fails the check.

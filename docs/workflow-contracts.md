@@ -35,9 +35,49 @@ The common manifest action joins those digests under the registry tags supplied
 by each publisher. Release triggers, authentication, attestations, and tag
 promotion stay in the caller.
 
+The Go binary publisher (`reuseable-publish.yml`) defaults to
+`enable-trivy-scan: false`. Set it to `true` to scan the primary and any
+extra images. The Docker-only and desktop publishers default to `true`.
+When scanning is off, the Go publisher skips the entire scan job on both
+architectures. Manifest promotion still requires two successful builds.
+With scanning enabled, a skipped or unsuccessful scan blocks promotion.
+
+The [shared release scan](../docker-publish-scan/action.yml) checks each GHCR
+build digest on its native Linux architecture before promoting manifest tags.
+Builds push architecture tags before scanning. Reserve the `-amd64`,
+`-arm64v8` and `-arm64` suffixes for those builds. If a branch or release
+produces a manifest tag with the same name, a build can overwrite it before
+scanning. The promotion check does not undo that write.
+
+Trivy reports fixable findings of all severities to GitHub Security. Findings
+are advisory.
+Promotion requires a successful scan and a confirmed `complete` status for
+each SARIF upload. A failed query, unsuccessful processing or timeout blocks
+promotion. Extra Go image variants have separate reports. Binary-only releases
+skip image scanning.
+Callers must grant `security-events: write` for SARIF upload, including when a
+scan is disabled, because GitHub validates the reusable workflow's permissions
+before evaluating job conditions.
+
 For a local OCI export, set `publish: false` and provide an `oci-archive`
 path. The pilot workflow verifies the digest and Linux architecture of those
 archives on both runners.
+
+## Package validation and version updates
+
+Both workflows use the [cardano-up installer](../setup-cardano-up/action.yml).
+The runner needs Bash, jq, sha256sum and a GitHub CLI supporting
+`gh release verify-asset`. Use `latest` or an immutable tag with exactly one
+`cardano-up-<tag>-linux-amd64` asset. In filenames the publisher replaces
+`+` with `_`. The installer verifies the SHA-256 digest and GitHub release
+attestation against the original tag before running the CLI. A mutable release or
+missing verification data stops the job.
+
+Package validation uses the job token. The version updater uses its optional
+`token` secret for release lookup, download and attestation verification,
+falling back to the job token. For a private `cardano-up-repo`, grant the
+updater token read access to the release. The installer clears both GitHub
+token variables before running the downloaded CLI.
 
 ## Repository checks
 
@@ -233,3 +273,24 @@ Python helpers are checked with Ruff formatting and linting, mypy, and the
 Python behavior tests invoked by the Go test suite. Tool versions are pinned in
 `requirements-python-checks.txt`; `pyproject.toml` defines their scope and
 settings.
+
+## Credentialed jobs
+
+Go, desktop and Docker release publishers accept push, release and manual
+events. Tag and branch requirements still apply. The Linux repository publisher
+requires a scheduled or manual run on a private repository’s default branch.
+Release dispatch accepts a release event or a successful `workflow_run` from
+a push. Version updaters accept scheduled, push and manual events. Helm
+deployment requires a push or manual run on the default branch.
+Use protected branches, tags and environments for trusted sources.
+
+Flutter analysis and tests can run on pull requests. Requesting Google services
+configuration requires a push or manual run and fails before checkout otherwise.
+An empty `GOOGLE_SERVICES_JSON` fails the step before it creates the file.
+
+With `run-gosec` enabled, scheduled, manual and push runs scan and upload
+SARIF to GitHub code scanning in the same job. The job needs `contents: read`
+and `security-events: write`. On other events, including pull requests, the
+read-only `govulncheck` job runs gosec and prints findings in the log. Both
+scans share the job’s `timeout-minutes` budget (10 minutes by default).
+Increase it when the two scans together need more time.

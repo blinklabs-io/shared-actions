@@ -1,0 +1,101 @@
+name: Scan a published GHCR image
+description: Report vulnerabilities in one build digest and platform to GitHub Security.
+inputs:
+  image:
+    description: Image path on GHCR without registry, tag or digest
+    required: true
+  arch:
+    description: Linux architecture (amd64 or arm64)
+    required: true
+  digest:
+    description: SHA-256 digest emitted by this architecture's build
+    required: true
+  variant:
+    description: Report namespace (primary or extra)
+    default: primary
+runs:
+  using: composite
+  steps:
+    - name: Validate image and report identity
+      id: target
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        ARCH: ${{ inputs.arch }}
+        DIGEST: ${{ inputs.digest }}
+        VARIANT: ${{ inputs.variant }}
+      run: |
+        set -euo pipefail
+        export LC_ALL=C
+        normalized=$(printf '%s' "$IMAGE" | tr '[:upper:]' '[:lower:]')
+        if [[ ! "$IMAGE" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*(/[a-zA-Z0-9][a-zA-Z0-9._-]*)+$ ||
+              ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ||
+              ! "$ARCH" =~ ^(amd64|arm64)$ ]]; then
+          echo "::error::Expected a GHCR image path, a SHA-256 build digest and amd64 or arm64"
+          exit 1
+        fi
+        case "$VARIANT" in
+          primary) suffix=$ARCH ;;
+          extra) suffix=$ARCH-extra ;;
+          *) echo "::error::Unsupported image variant"; exit 1 ;;
+        esac
+        {
+          printf 'ref=ghcr.io/%s@%s\n' "$normalized" "$DIGEST"
+          printf 'category=trivy-%s\n' "$suffix"
+          printf 'report=trivy-results-%s.sarif\n' "$suffix"
+        } >> "$GITHUB_OUTPUT"
+    - name: Log in to GHCR
+      uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ github.token }}
+    - name: Scan the platform image with Trivy
+      uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+      env:
+        # An attested digest may be an OCI index even for a single platform.
+        TRIVY_PLATFORM: linux/${{ inputs.arch }}
+      with:
+        scan-type: image
+        scan-ref: ${{ steps.target.outputs.ref }}
+        format: sarif
+        output: ${{ steps.target.outputs.report }}
+        ignore-unfixed: true
+        # Keep the full SARIF feed. Findings remain advisory at release time.
+        limit-severities-for-sarif: 'false'
+        exit-code: '0'
+    - name: Upload the architecture report to GitHub Security
+      id: upload
+      uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+      with:
+        sarif_file: ${{ steps.target.outputs.report }}
+        category: ${{ steps.target.outputs.category }}
+        wait-for-processing: false
+    - name: Confirm GitHub processed the architecture report
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        SARIF_ID: ${{ steps.upload.outputs.sarif-id }}
+      run: |
+        set -euo pipefail
+        if [[ ! "$SARIF_ID" =~ ^[a-zA-Z0-9_-]+$ ]]; then
+          echo "::error::Missing or invalid SARIF upload ID"
+          exit 1
+        fi
+        # Only confirmed processing permits manifest promotion.
+        for attempt in {1..20}; do
+          if ! status=$(timeout 10s gh api "repos/$GITHUB_REPOSITORY/code-scanning/sarifs/$SARIF_ID" --jq .processing_status); then
+            echo "::error::Could not check SARIF processing status"
+            exit 1
+          fi
+          case "$status" in
+            complete) exit 0 ;;
+            pending) if (( attempt < 20 )); then sleep 5; fi ;;
+            *)
+              echo "::error::GitHub did not confirm successful SARIF processing"
+              exit 1
+              ;;
+          esac
+        done
+        echo "::error::Timed out waiting for GitHub to process the SARIF report"
+        exit 1
