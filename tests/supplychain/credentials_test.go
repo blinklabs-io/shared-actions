@@ -57,7 +57,7 @@ var tokenJobs = map[string]string{
 	"env:REGISTRY_TOKEN":       "helm-publish/publish",
 }
 
-var sensitive = regexp.MustCompile(`(?i)\bsecrets\b|\bgithub\s*(?:\.\s*token\b|\[)|\btoJSON\s*\(\s*github\s*\)`)
+var sensitive = regexp.MustCompile(`(?i)\bsecrets\b|\bgithub\s*(?:\.\s*(?:token\b|\*)|\[)|\btoJSON\s*\(\s*github\s*\)`)
 
 func checkBinding(job, target, value string) bool {
 	if job == "check-versions-packages/check-versions" && target == "$/setup-cardano-up:token" {

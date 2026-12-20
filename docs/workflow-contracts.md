@@ -44,8 +44,13 @@ With scanning enabled, a skipped or unsuccessful scan blocks promotion.
 
 The [shared release scan](../docker-publish-scan/action.yml) checks each GHCR
 build digest on its native Linux architecture before promoting manifest tags.
-Architecture images have already been pushed at this point. Trivy reports
-fixable findings of all severities to GitHub Security. Findings are advisory.
+Builds push architecture tags before scanning. Reserve the `-amd64`,
+`-arm64v8` and `-arm64` suffixes for those builds. If a branch or release
+produces a manifest tag with the same name, a build can overwrite it before
+scanning. The promotion check does not undo that write.
+
+Trivy reports fixable findings of all severities to GitHub Security. Findings
+are advisory.
 Promotion requires a successful scan and a confirmed `complete` status for
 each SARIF upload. A failed query, unsuccessful processing or timeout blocks
 promotion. Extra Go image variants have separate reports. Binary-only releases
