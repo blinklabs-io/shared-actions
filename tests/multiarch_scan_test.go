@@ -74,8 +74,12 @@ func TestMultiarchScanCoversBothPublishedArchitectures(t *testing.T) {
 				t.Fatalf("expected optional boolean enable-trivy-scan with default %t", wantDefault)
 			}
 			if binary {
-				if job.If != "inputs.publish-container-image" || wf.Jobs[tc.manifest].If != "inputs.publish-container-image" || len(job.Steps) != 2 {
-					t.Fatal("image publishing must remain independent of the scan option")
+				if job.If != "inputs.publish-container-image && inputs.enable-trivy-scan" || len(job.Steps) != 2 {
+					t.Fatal("only start privileged scan runners when publishing images with scanning enabled")
+				}
+				want := map[string]bool{"build-image-amd64": true, "build-image-arm64": true, "scan-images": true}
+				if !maps.Equal(decodeNeeds(t, wf.Jobs[tc.manifest].Needs), want) {
+					t.Fatal("image promotion must wait for both builds and the scan decision")
 				}
 				if job.Steps[1].If != "inputs.enable-trivy-scan && inputs.extra-image-target != ''" {
 					t.Fatal("extra scan requires both an enabled scan and an extra image")

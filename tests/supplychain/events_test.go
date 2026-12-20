@@ -62,6 +62,7 @@ var guardedBy = map[string]string{
 // These conditions deliberately override implicit success for optional stages.
 // Check the entire expression so an OR cannot bypass a required dependency.
 var statusGates = map[string]string{
+	"publish/image-manifest":             `!cancelled() && inputs.publish-container-image && needs.build-image-amd64.result == 'success' && needs.build-image-arm64.result == 'success' && ((inputs.enable-trivy-scan && needs.scan-images.result == 'success') || (!inputs.enable-trivy-scan && needs.scan-images.result == 'skipped'))`,
 	"publish/finalize-release":           `always() && needs.create-draft-release.result == 'success' && needs.build-binaries.result == 'success' && (needs.checksum-assets.result == 'success' || needs.checksum-assets.result == 'skipped') && (!inputs.publish-container-image || needs.image-manifest.result == 'success')`,
 	"publish/update-homebrew":            `always() && startsWith(github.ref, 'refs/tags/') && inputs.homebrew-tap-repository != '' && needs.finalize-release.result == 'success'`,
 	"go-library-release/publish-release": `!cancelled() && needs.create-release.result == 'success' && (needs.publish-examples.result == 'success' || needs.publish-examples.result == 'skipped')`,

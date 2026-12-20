@@ -602,10 +602,8 @@ jobs:
           subject-digest: ${{ steps.push-extra.outputs.digest }}
           push-to-registry: true
 
-  # The manifest needs this job to succeed. Gate only the scan steps so
-  # callers can publish images with scanning disabled.
   scan-images:
-    if: inputs.publish-container-image
+    if: inputs.publish-container-image && inputs.enable-trivy-scan
     needs: [build-image-amd64, build-image-arm64]
     runs-on: ${{ matrix.runner }}
     permissions:
@@ -642,7 +640,13 @@ jobs:
           variant: extra
 
   image-manifest:
-    if: inputs.publish-container-image
+    # A skipped scan is safe only when the caller disabled scanning.
+    if: >-
+      !cancelled() && inputs.publish-container-image &&
+      needs.build-image-amd64.result == 'success' &&
+      needs.build-image-arm64.result == 'success' &&
+      ((inputs.enable-trivy-scan && needs.scan-images.result == 'success') ||
+      (!inputs.enable-trivy-scan && needs.scan-images.result == 'skipped'))
     runs-on: ubuntu-26.04
     needs: [build-image-amd64, build-image-arm64, scan-images]
     permissions:

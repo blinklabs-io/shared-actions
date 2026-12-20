@@ -39,6 +39,7 @@ func TestPolicyRejections(t *testing.T) {
 		{"environment change", "reuseable-helm-deploy", "environment: ${{ inputs.environment }}", "environment: other", "protected environment"},
 		{"environment removal", "reuseable-publish-linux-repositories", "environment: ${{ inputs.environment }}", "", "protected environment"},
 		{"missing gate", "reuseable-helm-deploy", "needs: check-credentials", "", "missing dependency"},
+		{"skipped enabled scan", "reuseable-publish", "!inputs.enable-trivy-scan && needs.scan-images.result", "inputs.enable-trivy-scan && needs.scan-images.result", "prerequisite override"},
 		{"status bypass", "reuseable-publish", "always() && needs.create-draft-release", "always() || needs.create-draft-release", "prerequisite override"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
