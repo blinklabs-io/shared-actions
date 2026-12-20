@@ -35,6 +35,12 @@ The common manifest action joins those digests under the registry tags supplied
 by each publisher. Release triggers, authentication, attestations, and tag
 promotion stay in the caller.
 
+The Go binary publisher (`reuseable-publish.yml`) defaults to
+`enable-trivy-scan: false`. Set it to `true` to scan the primary and any
+extra images. The Docker-only and desktop publishers default to `true`.
+Disabling scans skips the scan steps and lets manifest promotion proceed
+after successful builds.
+
 The [shared release scan](../docker-publish-scan/action.yml) checks each GHCR
 build digest on its native Linux architecture before promoting manifest tags.
 Architecture images have already been pushed at this point. Trivy reports

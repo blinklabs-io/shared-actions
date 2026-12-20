@@ -32,6 +32,14 @@ on:
         required: false
         type: boolean
         default: true
+      enable-trivy-scan:
+        description: >-
+          Scan each published GHCR digest with Trivy before manifest promotion
+          and upload SARIF to GitHub Security. Callers must grant security-events:
+          write even when the scan is disabled.
+        required: false
+        type: boolean
+        default: false
       go-version:
         description: Go toolchain version to use for building binaries.
         required: false
@@ -594,6 +602,8 @@ jobs:
           subject-digest: ${{ steps.push-extra.outputs.digest }}
           push-to-registry: true
 
+  # The manifest needs this job to succeed. Gate only the scan steps so
+  # callers can publish images with scanning disabled.
   scan-images:
     if: inputs.publish-container-image
     needs: [build-image-amd64, build-image-arm64]
@@ -616,13 +626,14 @@ jobs:
             extra-digest: ${{ needs.build-image-arm64.outputs.extra-digest }}
     steps:
       - name: Scan GHCR image (${{ matrix.arch }})
+        if: inputs.enable-trivy-scan
         uses: $/docker-publish-scan
         with:
           image: ${{ github.repository }}
           arch: ${{ matrix.arch }}
           digest: ${{ matrix.digest }}
       - name: Scan extra GHCR image (${{ matrix.arch }})
-        if: inputs.extra-image-target != ''
+        if: inputs.enable-trivy-scan && inputs.extra-image-target != ''
         uses: $/docker-publish-scan
         with:
           image: ${{ github.repository }}
