@@ -24,7 +24,7 @@ on:
         type: string
         default: ""
       timeout-minutes:
-        description: Job backstop for the govulncheck job against a wedged runner.
+        description: Time limit for govulncheck, including read-only gosec when enabled. Increase for large modules.
         required: false
         type: number
         default: 10

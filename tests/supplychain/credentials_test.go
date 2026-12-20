@@ -43,13 +43,25 @@ var credentials = map[string]binding{
 	"apple-team-id":                           {macJobs, "$/macos-release:team-id env:APPLE_TEAM_ID"},
 }
 
+// Both spellings of the built-in token have the same job and destination rules.
+// Composite steps use the action file path as their policy key.
+var tokenJobs = map[string]string{
+	"actions/github-script:github-token": "go-library-release/create-release go-library-release/publish-release go-module-release/create-release " +
+		"publish/create-draft-release publish/finalize-release publish-desktop/create-draft-release publish-desktop/finalize-release " +
+		"publish-docker-multiarch/github-release",
+	"docker/login-action:password": dockerJobs + " docker-publish-scan/action.yml",
+	"env:GH_TOKEN": "go-library-release/publish-examples publish/build-binaries publish/checksum-assets " +
+		"publish-desktop/build-binaries release-dispatch/dispatch setup-cardano-up/action.yml",
+	"env:FETCH_TOKEN":    "helm-publish/publish",
+	"env:REGISTRY_TOKEN": "helm-publish/publish",
+}
+
 var sensitive = regexp.MustCompile(`(?i)\bsecrets\b|\bgithub\s*(?:\.\s*token\b|\[)|\btoJSON\s*\(\s*github\s*\)`)
 
 func checkBinding(job, target, value string) bool {
 	switch value {
 	case "${{ github.token }}", "${{ secrets.GITHUB_TOKEN }}":
-		return slices.Contains([]string{"actions/github-script:github-token", "docker/login-action:password",
-			"env:GH_TOKEN", "env:FETCH_TOKEN", "env:REGISTRY_TOKEN"}, target)
+		return slices.Contains(strings.Fields(tokenJobs[target]), job)
 	}
 	name := strings.TrimSuffix(strings.TrimPrefix(value, "${{ secrets."), " }}")
 	if value != "${{ secrets."+name+" }}" {
@@ -92,7 +104,7 @@ func checkStep(key string, step object, reusable bool) error {
 			if (field == "env") != (source == "env") || !checkBinding(key, source+":"+k, value) {
 				return fmt.Errorf("unapproved credential destination %s.%s", field, k)
 			}
-			if k == "GOOGLE_SERVICES_JSON" && step["if"] != "inputs.create-google-services && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')" {
+			if k == "GOOGLE_SERVICES_JSON" && step["if"] != "inputs.create-google-services && "+pushOrManual {
 				return fmt.Errorf("Google services require a trusted event")
 			}
 			delete(m, k)

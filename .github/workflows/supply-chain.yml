@@ -28,7 +28,9 @@ jobs:
           license-check: false
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version-file: go.mod
+          # OSV loads nested modules that may require a newer Go patch than the root.
+          go-version: '1.27.x'
+          check-latest: true
           cache: false
       - name: Check workflow and composite action policy
         run: go test -count=1 ./tests/supplychain

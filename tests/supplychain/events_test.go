@@ -10,7 +10,8 @@ const (
 	releaseEvents     = "(github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'release')"
 	maintenanceEvents = "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push')"
 	defaultBranch     = "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
-	deployEvents      = "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && " + defaultBranch
+	pushOrManual      = "(github.event_name == 'push' || github.event_name == 'workflow_dispatch')"
+	deployEvents      = pushOrManual + " && " + defaultBranch
 )
 
 // The caller's event reaches workflow_call. Gate the entry jobs and preserve
@@ -68,6 +69,22 @@ var statusGates = map[string]string{
 }
 var statusFunction = regexp.MustCompile(`(?i)\b(always|cancelled|failure|success)\s*\(`)
 
+func checkGateCoverage(seen map[string]bool) error {
+	for _, gates := range []map[string]string{eventGates, guardedBy, statusGates} {
+		for key := range gates {
+			if !seen[key] {
+				return fmt.Errorf("missing gated job %s", key)
+			}
+		}
+	}
+	for key := range statusGates {
+		if _, ok := guardedBy[key]; !ok {
+			return fmt.Errorf("status gate without prerequisite for %s", key)
+		}
+	}
+	return nil
+}
+
 func checkEvent(key string, job object) error {
 	condition, _ := job["if"].(string)
 	if gate, ok := eventGates[key]; ok && condition != gate {
@@ -78,7 +95,7 @@ func checkEvent(key string, job object) error {
 		if job["needs"] != parent && !slices.Contains(needs, any(parent)) {
 			return fmt.Errorf("missing dependency on %s", parent)
 		}
-		if expected, ok := statusGates[key]; ok && condition != expected || !ok && statusFunction.MatchString(condition) {
+		if expected, ok := statusGates[key]; (ok && condition != expected) || (!ok && statusFunction.MatchString(condition)) {
 			return fmt.Errorf("unapproved prerequisite override")
 		}
 	}

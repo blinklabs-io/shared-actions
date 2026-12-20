@@ -56,6 +56,8 @@ The download checks cover known transfer commands and installation paths.
 Review new scripts and upstream action code for indirect downloads as well.
 
 The script verifies both scanner downloads before use. Zizmor audits local
-workflows and composite actions offline at medium severity or higher. OSV
+workflows and composite actions offline at medium severity or higher. The
+check uses no GitHub token for zizmor. Reviewers must verify that each SHA
+belongs to the upstream repository and matches any version comment. OSV
 queries its service for dependencies in supported manifests, including
 fixture modules. A scanner failure fails the check.

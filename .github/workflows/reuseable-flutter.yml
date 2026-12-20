@@ -57,7 +57,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Require a trusted event for Google services
-        if: inputs.create-google-services && github.event_name != 'push' && github.event_name != 'workflow_dispatch'
+        if: inputs.create-google-services && !(github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         run: |
           echo '::error::Google services configuration requires a push or manual run.'
           exit 1
@@ -98,6 +98,10 @@ jobs:
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
+          if [[ -z "$GOOGLE_SERVICES_JSON" ]]; then
+            echo '::error::GOOGLE_SERVICES_JSON is required when create-google-services is enabled.'
+            exit 1
+          fi
           mkdir -p android/app
           printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
 

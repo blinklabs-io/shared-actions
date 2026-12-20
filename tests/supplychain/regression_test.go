@@ -2,6 +2,8 @@ package supplychain
 
 import (
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -29,6 +31,9 @@ func TestPolicyRejections(t *testing.T) {
 		{"unexpected secret", "reuseable-check-versions", "secrets.token || github.token", "secrets.unknown", "unapproved credential"},
 		{"dynamic secret", "reuseable-check-versions", "secrets.token || github.token", "secrets[inputs.name]", "unapproved credential"},
 		{"wrong binding", "reuseable-check-versions", "token: ${{ secrets.token", "name: ${{ secrets.token", "unapproved credential"},
+		{"wrong token job", "validate", "run: go vet ./...", "env:\n          GH_TOKEN: ${{ github.token }}\n        run: go vet ./...", "unapproved credential"},
+		{"wrong token alias job", "validate", "run: go vet ./...", "env:\n          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n        run: go vet ./...", "unapproved credential"},
+		{"disabled Flutter guard", "reuseable-flutter", "if: inputs.create-google-services", "if: false && inputs.create-google-services", "Google services guard"},
 		{"unguarded secret", "reuseable-flutter", "inputs.create-google-services && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')", "inputs.create-google-services", "Google services require"},
 		{"environment change", "reuseable-helm-deploy", "environment: ${{ inputs.environment }}", "environment: other", "protected environment"},
 		{"environment removal", "reuseable-publish-linux-repositories", "environment: ${{ inputs.environment }}", "", "protected environment"},
@@ -44,17 +49,33 @@ func TestPolicyRejections(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := checkFile(file, data); err != nil {
+			if err := checkFile(file, data, make(map[string]bool)); err != nil {
 				t.Fatalf("invalid original: %v", err)
 			}
 			mutated := strings.Replace(string(data), tc.from, tc.to, 1)
 			if mutated == string(data) {
 				t.Fatal("mutation no longer matches workflow")
 			}
-			if err := checkFile(file, []byte(mutated)); err == nil || !strings.Contains(err.Error(), tc.want) {
+			if err := checkFile(file, []byte(mutated), make(map[string]bool)); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("want %q; got %v", tc.want, err)
 			}
 		})
+	}
+}
+
+func TestMissingGatedJob(t *testing.T) {
+	seen := make(map[string]bool)
+	for _, gates := range []map[string]string{eventGates, guardedBy, statusGates} {
+		for key := range gates {
+			seen[key] = true
+		}
+	}
+	for key := range seen {
+		delete(seen, key)
+		if err := checkGateCoverage(seen); err == nil || !strings.Contains(err.Error(), key) {
+			t.Fatalf("missing %s went undetected: %v", key, err)
+		}
+		seen[key] = true
 	}
 }
 
@@ -124,4 +145,60 @@ func TestGosecPublishesInPlace(t *testing.T) {
 	if count != 1 {
 		t.Fatalf("expected one read-only gosec step, got %d", count)
 	}
+}
+
+func TestFlutterGoogleServices(t *testing.T) {
+	data, err := os.ReadFile("../../.github/workflows/reuseable-flutter.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workflow struct {
+		Jobs map[string]struct {
+			Steps []struct {
+				Run string
+				Env map[string]string
+			}
+		}
+	}
+	if err := yaml.Unmarshal(data, &workflow); err != nil {
+		t.Fatal(err)
+	}
+	steps := workflow.Jobs["flutter"].Steps
+	if len(steps) == 0 {
+		t.Fatal("missing Flutter job")
+	}
+	guard := exec.Command("bash", "-e", "-c", steps[0].Run)
+	guard.Dir = t.TempDir()
+	guard.Env = []string{"PATH=" + os.Getenv("PATH")}
+	if out, err := guard.CombinedOutput(); err == nil || !strings.Contains(string(out), "::error::Google services") {
+		t.Fatalf("expected untrusted event rejection, got %v %s", err, out)
+	}
+	for _, step := range steps {
+		if step.Env["GOOGLE_SERVICES_JSON"] != "${{ secrets.GOOGLE_SERVICES_JSON }}" {
+			continue
+		}
+		dir := t.TempDir()
+		path := filepath.Join(dir, "android/app/google-services.json")
+		run := func(value string) ([]byte, error) {
+			cmd := exec.Command("bash", "-e", "-c", step.Run)
+			cmd.Dir = dir
+			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "GOOGLE_SERVICES_JSON=" + value}
+			return cmd.CombinedOutput()
+		}
+		if out, err := run(""); err == nil || !strings.Contains(string(out), "::error::GOOGLE_SERVICES_JSON") {
+			t.Fatalf("expected missing secret rejection, got %v %s", err, out)
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatal("file exists after missing secret")
+		}
+		const fixture = "{\"project\":\"fixture\"}"
+		if out, err := run(fixture); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+		if got, err := os.ReadFile(path); err != nil || string(got) != fixture {
+			t.Fatalf("unexpected Google services file: %v %q", err, got)
+		}
+		return
+	}
+	t.Fatal("expected GOOGLE_SERVICES_JSON to come from its declared secret")
 }

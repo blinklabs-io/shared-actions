@@ -109,7 +109,7 @@ func checkPermissions(raw any, allowed string) error {
 	return nil
 }
 
-func checkFile(file string, data []byte) error {
+func checkFile(file string, data []byte, seen map[string]bool) error {
 	var doc object
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return err
@@ -149,6 +149,7 @@ func checkFile(file string, data []byte) error {
 				return fmt.Errorf("invalid job %s", id)
 			}
 			key := name + "/" + id
+			seen[key] = true
 			if err := checkEvent(key, job); err != nil {
 				return fmt.Errorf("%s: %w", id, err)
 			}
@@ -212,6 +213,12 @@ func checkSteps(key string, raw any, reusable bool) error {
 	if !ok || len(steps) == 0 {
 		return fmt.Errorf("missing steps")
 	}
+	if key == "flutter/flutter" {
+		guard, _ := steps[0].(object)
+		if guard["if"] != "inputs.create-google-services && !"+pushOrManual || guard["continue-on-error"] != nil {
+			return fmt.Errorf("expected Google services guard before checkout")
+		}
+	}
 	for i, v := range steps {
 		step, ok := v.(object)
 		if !ok {
@@ -227,6 +234,7 @@ func checkSteps(key string, raw any, reusable bool) error {
 func TestSupplyChain(t *testing.T) {
 	root := os.DirFS("../..")
 	var workflows, composites int
+	seen := make(map[string]bool)
 	err := fs.WalkDir(root, ".", func(file string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -262,7 +270,7 @@ func TestSupplyChain(t *testing.T) {
 			if !definition {
 				return
 			}
-			if err := checkFile(file, data); err != nil {
+			if err := checkFile(file, data, seen); err != nil {
 				t.Error(err)
 			}
 		})
@@ -270,6 +278,9 @@ func TestSupplyChain(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if err := checkGateCoverage(seen); err != nil {
+		t.Error(err)
 	}
 	if workflows == 0 || composites == 0 {
 		t.Fatal("no workflows or composite actions found")

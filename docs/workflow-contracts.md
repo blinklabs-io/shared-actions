@@ -246,15 +246,21 @@ settings.
 
 ## Credentialed jobs
 
-Release publishers accept push, release and manual events. Tag and branch
-requirements still apply. Version updaters accept scheduled, push and manual
-events. Helm deployment requires a push or manual run on the default branch.
+Go, desktop and Docker release publishers accept push, release and manual
+events. Tag and branch requirements still apply. The Linux repository publisher
+requires a scheduled or manual run on a private repository’s default branch.
+Release dispatch accepts a release event or a successful `workflow_run` from
+a push. Version updaters accept scheduled, push and manual events. Helm
+deployment requires a push or manual run on the default branch.
 Use protected branches, tags and environments for trusted sources.
 
 Flutter analysis and tests can run on pull requests. Requesting Google services
 configuration requires a push or manual run and fails before checkout otherwise.
+An empty `GOOGLE_SERVICES_JSON` fails the step before it creates the file.
 
 With `run-gosec` enabled, scheduled, manual and push runs scan and upload
 SARIF to GitHub code scanning in the same job. The job needs `contents: read`
 and `security-events: write`. On other events, including pull requests, the
-read-only `govulncheck` job runs gosec and prints findings in the log.
+read-only `govulncheck` job runs gosec and prints findings in the log. Both
+scans share the job’s `timeout-minutes` budget (10 minutes by default).
+Increase it when the two scans together need more time.
