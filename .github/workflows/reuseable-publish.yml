@@ -32,6 +32,14 @@ on:
         required: false
         type: boolean
         default: true
+      enable-trivy-scan:
+        description: >-
+          Scan each published GHCR digest with Trivy before manifest promotion
+          and upload SARIF to GitHub Security. Callers must grant security-events:
+          write even when the scan is disabled.
+        required: false
+        type: boolean
+        default: false
       go-version:
         description: Go toolchain version to use for building binaries.
         required: false
@@ -118,10 +126,13 @@ on:
         description: Token with push and pull-request access to homebrew-tap-repository. The update is skipped, not failed, when it is unset.
         required: false
 
+permissions: {}
+
 concurrency: ${{ github.ref }}
 
 jobs:
   create-draft-release:
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'release')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -362,7 +373,9 @@ jobs:
   # into the final multi-arch tags. Docker Hub steps are skipped when docker-image
   # is empty (GHCR-only repositories).
   build-image-amd64:
-    if: inputs.publish-container-image
+    if: >-
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'release') &&
+      inputs.publish-container-image
     runs-on: ubuntu-26.04
     outputs:
       digest: ${{ steps.push.outputs.digest }}
@@ -475,7 +488,9 @@ jobs:
           push-to-registry: true
 
   build-image-arm64:
-    if: inputs.publish-container-image
+    if: >-
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'release') &&
+      inputs.publish-container-image
     runs-on: ubuntu-24.04-arm
     outputs:
       digest: ${{ steps.push.outputs.digest }}
@@ -587,6 +602,8 @@ jobs:
           subject-digest: ${{ steps.push-extra.outputs.digest }}
           push-to-registry: true
 
+  # The manifest needs this job to succeed. Gate only the scan steps so
+  # callers can publish images with scanning disabled.
   scan-images:
     if: inputs.publish-container-image
     needs: [build-image-amd64, build-image-arm64]
@@ -609,13 +626,14 @@ jobs:
             extra-digest: ${{ needs.build-image-arm64.outputs.extra-digest }}
     steps:
       - name: Scan GHCR image (${{ matrix.arch }})
+        if: inputs.enable-trivy-scan
         uses: $/docker-publish-scan
         with:
           image: ${{ github.repository }}
           arch: ${{ matrix.arch }}
           digest: ${{ matrix.digest }}
       - name: Scan extra GHCR image (${{ matrix.arch }})
-        if: inputs.extra-image-target != ''
+        if: inputs.enable-trivy-scan && inputs.extra-image-target != ''
         uses: $/docker-publish-scan
         with:
           image: ${{ github.repository }}
@@ -853,11 +871,12 @@ jobs:
       contents: read
     env:
       TAP_REPO: ${{ inputs.homebrew-tap-repository }}
-      HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.homebrew-tap-token }}
       RELEASE_TAG: ${{ github.ref_name }}
     steps:
       - name: Check tap token
         id: gate
+        env:
+          HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.homebrew-tap-token }}
         run: |
           if [ -z "$HOMEBREW_TAP_GITHUB_TOKEN" ]; then
             echo "homebrew-tap-token not set; skipping homebrew tap update."

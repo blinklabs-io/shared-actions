@@ -56,12 +56,35 @@ func TestMultiarchScanCoversBothPublishedArchitectures(t *testing.T) {
 			if len(needs) != 2 {
 				t.Fatalf("unexpected scan dependencies %v", needs)
 			}
+			input, ok := wf.On.WorkflowCall.Inputs["enable-trivy-scan"]
+			if !ok {
+				t.Fatal("missing enable-trivy-scan input")
+			}
+			var scan struct {
+				Type     string
+				Required bool
+				Default  *bool
+			}
+			if err := input.Decode(&scan); err != nil {
+				t.Fatal(err)
+			}
+			// The Go publisher is opt-in. The Docker-only publisher retains its enabled default.
+			wantDefault := !binary
+			if scan.Type != "boolean" || scan.Required || scan.Default == nil || *scan.Default != wantDefault {
+				t.Fatalf("expected optional boolean enable-trivy-scan with default %t", wantDefault)
+			}
 			if binary {
-				if job.If != "inputs.publish-container-image" || len(job.Steps) != 2 || job.Steps[0].If != "" || job.Steps[1].If != "inputs.extra-image-target != ''" {
-					t.Fatal("binary-only or extra-image guard changed")
+				if job.If != "inputs.publish-container-image" || wf.Jobs[tc.manifest].If != "inputs.publish-container-image" || len(job.Steps) != 2 {
+					t.Fatal("image publishing must remain independent of the scan option")
 				}
-			} else if job.If != "" || len(job.Steps) != 1 || job.Steps[0].If != "inputs.enable-trivy-scan" || !decodeNeeds(t, wf.Jobs["github-release"].Needs)["scan-images"] {
+				if job.Steps[1].If != "inputs.enable-trivy-scan && inputs.extra-image-target != ''" {
+					t.Fatal("extra scan requires both an enabled scan and an extra image")
+				}
+			} else if job.If != "" || len(job.Steps) != 1 || !decodeNeeds(t, wf.Jobs["github-release"].Needs)["scan-images"] {
 				t.Fatal("scan opt-out or release gate changed")
+			}
+			if job.Steps[0].If != "inputs.enable-trivy-scan" {
+				t.Fatal("primary image scan must respect enable-trivy-scan")
 			}
 			for i, s := range job.Steps {
 				want := map[string]string{"image": tc.image, "arch": "${{ matrix.arch }}", "digest": "${{ matrix.digest }}"}
