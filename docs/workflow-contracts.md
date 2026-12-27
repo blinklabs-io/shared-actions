@@ -35,6 +35,11 @@ The common manifest action joins those digests under the registry tags supplied
 by each publisher. Release triggers, authentication, attestations, and tag
 promotion stay in the caller.
 
+The Docker, Go and desktop publishers upload signed image provenance to
+GitHub and the registry. They set `create-storage-record: false` to skip
+optional [Linked Artifacts storage records](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/establish-provenance-and-integrity/upload-linked-artifacts).
+Callers do not need `artifact-metadata: write`.
+
 The Go binary publisher (`reuseable-publish.yml`) defaults to
 `enable-trivy-scan: false`. Set it to `true` to scan the primary and any
 extra images. The Docker-only and desktop publishers default to `true`.
