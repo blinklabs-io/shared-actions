@@ -441,12 +441,14 @@ jobs:
           subject-name: index.docker.io/${{ inputs.docker-image }}
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
+          create-storage-record: false
       - name: Attest GHCR image (amd64)
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2 https://github.com/actions/attest-build-provenance/releases/tag/v4.2.2
         with:
           subject-name: ghcr.io/${{ github.repository }}
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
+          create-storage-record: false
       - id: meta-extra
         if: inputs.extra-image-target != ''
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0 https://github.com/docker/metadata-action/releases/tag/v6.2.0
@@ -479,6 +481,7 @@ jobs:
           subject-name: index.docker.io/${{ inputs.docker-image }}
           subject-digest: ${{ steps.push-extra.outputs.digest }}
           push-to-registry: true
+          create-storage-record: false
       - name: Attest GHCR extra image (amd64)
         if: inputs.extra-image-target != ''
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2 https://github.com/actions/attest-build-provenance/releases/tag/v4.2.2
@@ -486,6 +489,7 @@ jobs:
           subject-name: ghcr.io/${{ github.repository }}
           subject-digest: ${{ steps.push-extra.outputs.digest }}
           push-to-registry: true
+          create-storage-record: false
 
   build-image-arm64:
     if: >-
@@ -556,12 +560,14 @@ jobs:
           subject-name: index.docker.io/${{ inputs.docker-image }}
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
+          create-storage-record: false
       - name: Attest GHCR image (arm64)
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2 https://github.com/actions/attest-build-provenance/releases/tag/v4.2.2
         with:
           subject-name: ghcr.io/${{ github.repository }}
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
+          create-storage-record: false
       - id: meta-extra
         if: inputs.extra-image-target != ''
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0 https://github.com/docker/metadata-action/releases/tag/v6.2.0
@@ -594,6 +600,7 @@ jobs:
           subject-name: index.docker.io/${{ inputs.docker-image }}
           subject-digest: ${{ steps.push-extra.outputs.digest }}
           push-to-registry: true
+          create-storage-record: false
       - name: Attest GHCR extra image (arm64)
         if: inputs.extra-image-target != ''
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2 https://github.com/actions/attest-build-provenance/releases/tag/v4.2.2
@@ -601,6 +608,7 @@ jobs:
           subject-name: ghcr.io/${{ github.repository }}
           subject-digest: ${{ steps.push-extra.outputs.digest }}
           push-to-registry: true
+          create-storage-record: false
 
   scan-images:
     if: inputs.publish-container-image && inputs.enable-trivy-scan
